@@ -302,13 +302,15 @@ export default function App() {
   const handleReviewStatus = async (id, decision) => {
     setErrorMsg("");
     setSuccessMsg("");
+    const comment =
+      (reviewNotesMap[id] || "").trim() ||
+      (decision === "Approved"
+        ? "Approved by reviewer."
+        : "Revision requested by reviewer.");
     try {
       await axios.post(
         `${API_BASE}/api/contents/${id}/review`,
-        {
-          decision,
-          comment: (reviewNotesMap[id] || "").trim(),
-        },
+        { decision, comment },
         { headers: authHeaders }
       );
       setReviewNotesMap((prev) => ({ ...prev, [id]: "" }));
@@ -399,10 +401,10 @@ export default function App() {
         </span>
       );
     }
-    if (status === "Rejected") {
+    if (status === "Needs Revision" || status === "Rejected") {
       return (
         <span className="badge badge-danger">
-          <XCircle size={13} /> Rejected
+          <XCircle size={13} /> {status}
         </span>
       );
     }
@@ -947,9 +949,9 @@ export default function App() {
                                   <button
                                     type="button"
                                     className="btn btn-danger btn-sm"
-                                    onClick={() => handleReviewStatus(item._id, "Rejected")}
+                                    onClick={() => handleReviewStatus(item._id, "Needs Revision")}
                                   >
-                                    Reject
+                                    Needs Revision
                                   </button>
                                 </>
                               )}
