@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import {
+  Check,
+  Copy,
+  ThumbsUp,
   Atom,
   BookOpen,
   Briefcase,
@@ -92,6 +95,11 @@ export default function App() {
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [levelFilter, setLevelFilter] = useState("All Levels");
   const [selectedItem, setSelectedItem] = useState(null);
+  const [upvotedIds, setUpvotedIds] = useState(() => {
+    const saved = localStorage.getItem("upvotedIds");
+    return saved ? JSON.parse(saved) : [];
+  });
+  const [copiedId, setCopiedId] = useState(null);
 
   const [activeTab, setActiveTab] = useState("submissions");
   const [items, setItems] = useState([]);
@@ -117,6 +125,34 @@ export default function App() {
   });
 
   const authHeaders = { headers: { Authorization: `Bearer ${token}` } };
+
+  const handleUpvote = async (id) => {
+    if (upvotedIds.includes(id)) return;
+    try {
+      const res = await axios.post(`${API_BASE}/contents/${id}/helpful`);
+      setApprovedItems((prev) =>
+        prev.map((item) =>
+          item._id === id ? { ...item, helpfulCount: res.data.helpfulCount } : item
+        )
+      );
+      if (selectedItem?._id === id) {
+        setSelectedItem((prev) => ({ ...prev, helpfulCount: res.data.helpfulCount }));
+      }
+      const next = [...upvotedIds, id];
+      setUpvotedIds(next);
+      localStorage.setItem("upvotedIds", JSON.stringify(next));
+    } catch {
+      // ignore silent failure
+    }
+  };
+
+  const handleCopyCitation = (item) => {
+    const year = new Date(item.createdAt || Date.now()).getFullYear();
+    const citation = `${item.authorName} (${year}). ${item.title} [${item.aiCategory || item.subject} Open Educational Resource]. OpenReview.`;
+    navigator.clipboard.writeText(citation);
+    setCopiedId(item._id);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
 
   const handleLogout = () => {
     localStorage.removeItem("token");
@@ -467,6 +503,7 @@ export default function App() {
           <div className="resource-grid">
             {filteredApproved.map((item) => {
               const cat = item.aiCategory || item.subject || "General";
+              const isUpvoted = upvotedIds.includes(item._id);
               return (
                 <article className="card" key={item._id}>
                   <div>
@@ -480,6 +517,10 @@ export default function App() {
                     <h3>{item.title}</h3>
                     <p className="meta">By {item.authorName}</p>
                     <p className="card-clamp">{item.aiSummary || item.description}</p>
+                    <div className="stats-mini">
+                      <span>{item.downloads || 0} downloads</span>
+                      <span>{item.helpfulCount || 0} found helpful</span>
+                    </div>
                   </div>
 
                   <div className="card-actions">
@@ -515,6 +556,15 @@ export default function App() {
                         </span>
                       </a>
                     )}
+                    <button
+                      className={`btn-secondary ${isUpvoted ? "btn-upvoted" : ""}`}
+                      onClick={() => handleUpvote(item._id)}
+                      disabled={isUpvoted}
+                    >
+                      <span className="icon-btn-content">
+                        <ThumbsUp size={14} /> Helpful ({item.helpfulCount || 0})
+                      </span>
+                    </button>
                   </div>
                 </article>
               );
@@ -544,7 +594,8 @@ export default function App() {
                 </button>
               </div>
               <p className="meta">
-                Author: <strong>{selectedItem.authorName}</strong>
+                Author: <strong>{selectedItem.authorName}</strong> ·{" "}
+                {selectedItem.downloads || 0} downloads · {selectedItem.helpfulCount || 0} helpful
               </p>
               <p style={{ marginTop: "1rem" }}>{selectedItem.description}</p>
 
@@ -566,6 +617,16 @@ export default function App() {
                   ))}
                 </div>
               )}
+
+              {/* INLINE PDF PREVIEW */}
+              {selectedItem.fileUrl &&
+                selectedItem.fileName?.toLowerCase().endsWith(".pdf") && (
+                  <iframe
+                    className="pdf-preview"
+                    src={`${SERVER_BASE}${selectedItem.fileUrl}`}
+                    title={`Preview of ${selectedItem.title}`}
+                  />
+                )}
 
               <div className="card-actions" style={{ marginTop: "1.5rem" }}>
                 {selectedItem.fileUrl && (
@@ -592,6 +653,15 @@ export default function App() {
                     </span>
                   </a>
                 )}
+                <button
+                  className="btn-secondary"
+                  onClick={() => handleCopyCitation(selectedItem)}
+                >
+                  <span className="icon-btn-content">
+                    {copiedId === selectedItem._id ? <Check size={14} /> : <Copy size={14} />}
+                    {copiedId === selectedItem._id ? "Citation Copied" : "Copy Citation"}
+                  </span>
+                </button>
               </div>
             </div>
           </div>

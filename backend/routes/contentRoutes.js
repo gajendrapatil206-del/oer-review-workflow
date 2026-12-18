@@ -44,7 +44,22 @@ router.get("/:id/file", async (req, res) => {
       "Content-Disposition",
       `inline; filename="${(item.fileName || "resource").replace(/"/g, "")}"`
     );
+    await Content.updateOne({ _id: item._id }, { $inc: { downloads: 1 } });
     res.send(item.fileData);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+// PUBLIC: Increment Helpful upvote count on an approved resource
+router.post("/:id/helpful", async (req, res) => {
+  try {
+    const updated = await Content.findByIdAndUpdate(
+      req.params.id,
+      { $inc: { helpfulCount: 1 } },
+      { new: true }
+    );
+    if (!updated) return res.status(404).json({ error: "Content not found." });
+    res.json({ helpfulCount: updated.helpfulCount });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

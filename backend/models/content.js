@@ -30,6 +30,9 @@ const contentSchema = new mongoose.Schema(
     },
     aiTags: [{ type: String }],
     aiSummary: { type: String, default: "" },
+    helpfulCount: { type: Number, default: 0 },
+    downloads: { type: Number, default: 0 },
+
 
 
     status: {
