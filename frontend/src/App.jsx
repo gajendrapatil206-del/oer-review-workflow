@@ -28,11 +28,18 @@ import {
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/$/, "");
 
 function getAuthorName(item) {
-  if (!item?.submittedBy) return "OpenReview Contributor";
-  if (typeof item.submittedBy === "object") {
-    return item.submittedBy.name || item.submittedBy.userId || "Contributor";
+  if (item?.authorName) return item.authorName;
+  if (typeof item?.submittedBy === "object") {
+    return item.submittedBy?.name || item.submittedBy?.userId || "Contributor";
   }
-  return item.submittedBy;
+  return item?.submittedBy || "OpenReview Contributor";
+}
+
+function getLatestReview(item) {
+  if (Array.isArray(item?.reviews) && item.reviews.length > 0) {
+    return item.reviews[item.reviews.length - 1];
+  }
+  return null;
 }
 
 function getFileExt(item) {
@@ -46,6 +53,10 @@ function isPdf(item) {
     getFileExt(item) === "PDF" ||
     (item?.fileMimeType || "").toLowerCase().includes("pdf")
   );
+}
+
+function getErrMsg(err, fallback) {
+  return err?.response?.data?.error || err?.response?.data?.message || fallback;
 }
 
 export default function App() {
@@ -210,7 +221,7 @@ export default function App() {
       setLoginPassword("");
       setSuccessMsg(`Signed in as ${res.data.user.name} (${res.data.user.role}).`);
     } catch (err) {
-      setLoginError(err.response?.data?.message || "Invalid credentials.");
+      setLoginError(getErrMsg(err, "Invalid credentials."));
     }
   };
 
@@ -282,26 +293,30 @@ export default function App() {
       fetchStaffContents();
       fetchPublicContents();
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || "Upload failed.");
+      setErrorMsg(getErrMsg(err, "Upload failed."));
     } finally {
       setUploading(false);
     }
   };
 
-  const handleReviewStatus = async (id, status) => {
+  const handleReviewStatus = async (id, decision) => {
     setErrorMsg("");
     setSuccessMsg("");
     try {
-      await axios.patch(
-        `${API_BASE}/api/contents/${id}/status`,
-        { status, reviewNotes: reviewNotesMap[id] || "" },
+      await axios.post(
+        `${API_BASE}/api/contents/${id}/review`,
+        {
+          decision,
+          comment: (reviewNotesMap[id] || "").trim(),
+        },
         { headers: authHeaders }
       );
-      setSuccessMsg(`Submission marked as ${status}.`);
+      setReviewNotesMap((prev) => ({ ...prev, [id]: "" }));
+      setSuccessMsg(`Submission marked as ${decision}.`);
       fetchStaffContents();
       fetchPublicContents();
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || "Could not update status.");
+      setErrorMsg(getErrMsg(err, "Could not update status."));
     }
   };
 
@@ -315,7 +330,7 @@ export default function App() {
       fetchStaffContents();
       fetchPublicContents();
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || "Could not delete item.");
+      setErrorMsg(getErrMsg(err, "Could not delete item."));
     }
   };
 
@@ -324,16 +339,16 @@ export default function App() {
     setErrorMsg("");
     setSuccessMsg("");
     try {
-      await axios.post(
+      const res = await axios.post(
         `${API_BASE}/api/contents/ai-sort-all`,
         {},
         { headers: authHeaders }
       );
-      setSuccessMsg("Gemini AI re-sorted all resources.");
+      setSuccessMsg(res.data?.message || "Gemini AI re-sorted all resources.");
       fetchStaffContents();
       fetchPublicContents();
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || "AI Sort All failed.");
+      setErrorMsg(getErrMsg(err, "AI Sort All failed."));
     } finally {
       setAiSortingAll(false);
     }
@@ -360,7 +375,7 @@ export default function App() {
       setSuccessMsg("Staff account created.");
       fetchUsers();
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || "Could not create account.");
+      setErrorMsg(getErrMsg(err, "Could not create account."));
     }
   };
 
@@ -372,7 +387,7 @@ export default function App() {
       setSuccessMsg("Account removed.");
       fetchUsers();
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || "Could not delete account.");
+      setErrorMsg(getErrMsg(err, "Could not delete account."));
     }
   };
 
@@ -569,7 +584,7 @@ export default function App() {
               <FolderOpen size={16} /> Public Library
             </button>
 
-            {(user.role === "contributor" || user.role === "admin") && (
+            {user.role === "contributor" && (
               <button
                 type="button"
                 role="tab"
@@ -581,20 +596,20 @@ export default function App() {
               </button>
             )}
 
-            {(user.role === "reviewer" ||
-              user.role === "admin" ||
-              user.role === "contributor") && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "queue"}
-                className="workspace-tab"
-                onClick={() => setActiveTab("queue")}
-              >
-                <ShieldCheck size={16} />
-                {user.role === "contributor" ? "My Submissions" : "Review Queue"}
-              </button>
-            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "queue"}
+              className="workspace-tab"
+              onClick={() => setActiveTab("queue")}
+            >
+              <ShieldCheck size={16} />
+              {user.role === "contributor"
+                ? "Submissions"
+                : user.role === "admin"
+                ? "All Submissions"
+                : "Review Queue"}
+            </button>
 
             {user.role === "admin" && (
               <button
@@ -744,7 +759,7 @@ export default function App() {
         )}
 
         {/* TAB 2: Contributor Upload */}
-        {activeTab === "upload" && user && (
+        {activeTab === "upload" && user?.role === "contributor" && (
           <section className="panel" role="tabpanel" aria-label="Submit a new resource">
             <div className="panel-header">
               <h2>Submit Educational Resource</h2>
@@ -819,13 +834,15 @@ export default function App() {
           </section>
         )}
 
-        {/* TAB 3: Review Queue / My Submissions Table */}
+        {/* TAB 3: Review Queue / All Submissions Table */}
         {activeTab === "queue" && user && (
           <section className="panel" role="tabpanel" aria-label="Submission review table">
             <div className="panel-header">
               <h2>
                 {user.role === "contributor"
-                  ? "My Submissions"
+                  ? "Submissions"
+                  : user.role === "admin"
+                  ? "All Submissions"
                   : "Peer Review Queue"}
               </h2>
               {user.role === "admin" && (
@@ -860,84 +877,97 @@ export default function App() {
                       </td>
                     </tr>
                   ) : (
-                    staffItems.map((item) => (
-                      <tr key={item._id}>
-                        <td>
-                          <strong>{item.title}</strong>
-                          <div style={{ fontSize: "0.8rem", color: "#4B5563" }}>
-                            {getAuthorName(item)} · {getFileExt(item)}
-                          </div>
-                        </td>
-                        <td>
-                          <div>{item.aiCategory || item.subject || "—"}</div>
-                          <div style={{ fontSize: "0.8rem", color: "#4B5563" }}>
-                            {item.aiLevel || "Unassigned"}
-                          </div>
-                        </td>
-                        <td>{renderStatusBadge(item.status)}</td>
-                        <td>
-                          {user.role === "reviewer" || user.role === "admin" ? (
-                            <input
-                              type="text"
-                              className="input"
-                              placeholder="Optional review note..."
-                              value={
-                                reviewNotesMap[item._id] ?? item.reviewNotes ?? ""
-                              }
-                              onChange={(e) =>
-                                setReviewNotesMap((prev) => ({
-                                  ...prev,
-                                  [item._id]: e.target.value,
-                                }))
-                              }
-                              aria-label={`Review notes for ${item.title}`}
-                            />
-                          ) : (
-                            item.reviewNotes || "—"
-                          )}
-                        </td>
-                        <td>
-                          <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
-                            <a
-                              className="btn btn-secondary btn-sm"
-                              href={`${API_BASE}/api/contents/${item._id}/file`}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              <Download size={13} /> File
-                            </a>
-                            {(user.role === "reviewer" || user.role === "admin") && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="btn btn-emerald btn-sm"
-                                  onClick={() => handleReviewStatus(item._id, "Approved")}
-                                >
-                                  Approve
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-danger btn-sm"
-                                  onClick={() => handleReviewStatus(item._id, "Rejected")}
-                                >
-                                  Reject
-                                </button>
-                              </>
+                    staffItems.map((item) => {
+                      const latestReview = getLatestReview(item);
+                      return (
+                        <tr key={item._id}>
+                          <td>
+                            <strong>{item.title}</strong>
+                            <div style={{ fontSize: "0.8rem", color: "#4B5563" }}>
+                              {getAuthorName(item)} · {getFileExt(item)}
+                            </div>
+                          </td>
+                          <td>
+                            <div>{item.aiCategory || item.subject || "—"}</div>
+                            <div style={{ fontSize: "0.8rem", color: "#4B5563" }}>
+                              {item.aiLevel || "Unassigned"}
+                            </div>
+                          </td>
+                          <td>{renderStatusBadge(item.status)}</td>
+                          <td>
+                            {user.role === "reviewer" ? (
+                              <div>
+                                <input
+                                  type="text"
+                                  className="input"
+                                  placeholder="Optional review note..."
+                                  value={reviewNotesMap[item._id] ?? ""}
+                                  onChange={(e) =>
+                                    setReviewNotesMap((prev) => ({
+                                      ...prev,
+                                      [item._id]: e.target.value,
+                                    }))
+                                  }
+                                  aria-label={`Review notes for ${item.title}`}
+                                />
+                                {latestReview?.comment && (
+                                  <div style={{ fontSize: "0.78rem", color: "#4B5563", marginTop: "0.3rem" }}>
+                                    Last note ({latestReview.reviewerName}): {latestReview.comment}
+                                  </div>
+                                )}
+                              </div>
+                            ) : latestReview?.comment ? (
+                              <span>
+                                <strong>{latestReview.reviewerName}:</strong>{" "}
+                                {latestReview.comment}
+                              </span>
+                            ) : (
+                              "—"
                             )}
-                            {user.role === "admin" && (
-                              <button
-                                type="button"
-                                className="icon-btn"
-                                aria-label={`Delete ${item.title}`}
-                                onClick={() => handleDeleteContent(item._id)}
+                          </td>
+                          <td>
+                            <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                              <a
+                                className="btn btn-secondary btn-sm"
+                                href={`${API_BASE}/api/contents/${item._id}/file`}
+                                target="_blank"
+                                rel="noreferrer"
                               >
-                                <Trash2 size={14} />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))
+                                <Download size={13} /> File
+                              </a>
+                              {user.role === "reviewer" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-emerald btn-sm"
+                                    onClick={() => handleReviewStatus(item._id, "Approved")}
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger btn-sm"
+                                    onClick={() => handleReviewStatus(item._id, "Rejected")}
+                                  >
+                                    Reject
+                                  </button>
+                                </>
+                              )}
+                              {user.role === "admin" && (
+                                <button
+                                  type="button"
+                                  className="icon-btn"
+                                  aria-label={`Delete ${item.title}`}
+                                  onClick={() => handleDeleteContent(item._id)}
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
