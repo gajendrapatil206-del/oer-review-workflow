@@ -401,7 +401,7 @@ export default function App() {
         </span>
       );
     }
-    if (status === "Needs Revision" || status === "Rejected") {
+    if (status === "Revision Requested" || status === "Rejected") {
       return (
         <span className="badge badge-danger">
           <XCircle size={13} /> {status}
@@ -949,9 +949,9 @@ export default function App() {
                                   <button
                                     type="button"
                                     className="btn btn-danger btn-sm"
-                                    onClick={() => handleReviewStatus(item._id, "Needs Revision")}
+                                    onClick={() => handleReviewStatus(item._id, "Revision Requested")}
                                   >
-                                    Needs Revision
+                                    Revision Requested
                                   </button>
                                 </>
                               )}
