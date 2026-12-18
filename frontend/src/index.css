@@ -497,3 +497,119 @@ textarea:focus-visible {
     transition: none;
   }
 }
+
+/* Brand Logo & Inline Icons */
+.brand-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.icon-btn-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+/* 2-Column Hero with Visual Workflow Graphic */
+.hero-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 2.5rem;
+  align-items: center;
+}
+
+.workflow-visual {
+  background: var(--swiss-white);
+  border-top: 2px solid var(--swiss-black);
+  padding: 1.25rem;
+}
+
+.workflow-step {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--swiss-rule);
+}
+
+.workflow-step:last-child {
+  border-bottom: none;
+}
+
+.step-icon {
+  width: 2.25rem;
+  height: 2.25rem;
+  background: var(--swiss-paper);
+  border: 1px solid var(--swiss-black);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--swiss-black);
+}
+
+.step-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--swiss-black);
+  line-height: 1.2;
+}
+
+.step-desc {
+  font-size: 0.78rem;
+  color: var(--swiss-text);
+}
+
+/* Card Subject Icon Box */
+.card-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.subject-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--swiss-black);
+}
+
+.subject-icon-box {
+  width: 1.75rem;
+  height: 1.75rem;
+  background: var(--swiss-paper);
+  border: 1px solid var(--swiss-black);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.search-wrap {
+  position: relative;
+}
+
+.search-wrap svg {
+  position: absolute;
+  left: 0.85rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--swiss-text);
+  pointer-events: none;
+}
+
+.search-wrap input {
+  padding-left: 2.5rem;
+}
+
+@media (max-width: 768px) {
+  .hero-grid {
+    grid-template-columns: 1fr;
+  }
+}

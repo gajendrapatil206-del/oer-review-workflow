@@ -1,10 +1,76 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
+import {
+  Atom,
+  BookOpen,
+  Briefcase,
+  Calculator,
+  CheckCircle2,
+  Cpu,
+  Dna,
+  Download,
+  ExternalLink,
+  Eye,
+  FileText,
+  FileUp,
+  FlaskConical,
+  LogIn,
+  LogOut,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  Users,
+  Wrench,
+  X,
+} from "lucide-react";
 
 const SERVER_BASE = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const API_BASE = `${SERVER_BASE}/api`;
 const STATUSES = ["All", "Pending", "Under Review", "Approved", "Revision Requested"];
 const LEVELS = ["All Levels", "Beginner", "Intermediate", "Advanced"];
+
+// Minimalist Swiss geometric brand mark
+function BrandLogo() {
+  return (
+    <span className="brand-wrap">
+      <svg
+        width="28"
+        height="28"
+        viewBox="0 0 28 28"
+        fill="none"
+        aria-hidden="true"
+      >
+        <rect x="1" y="1" width="26" height="26" stroke="#000000" strokeWidth="2" />
+        <rect x="5" y="5" width="8" height="18" fill="#000000" />
+        <rect x="15" y="5" width="8" height="8" fill="#B38B6D" />
+        <rect x="15" y="15" width="8" height="8" fill="#F5F1E8" stroke="#000000" strokeWidth="1.5" />
+      </svg>
+      <span className="brand">OpenReview</span>
+    </span>
+  );
+}
+
+// Match each AI category to a crisp line icon
+function SubjectIcon({ category }) {
+  const map = {
+    "Computer Science": Cpu,
+    Mathematics: Calculator,
+    Physics: Atom,
+    Chemistry: FlaskConical,
+    Biology: Dna,
+    Engineering: Wrench,
+    Humanities: BookOpen,
+    "Business & Economics": Briefcase,
+  };
+  const Icon = map[category] || FileText;
+  return (
+    <span className="subject-icon-box" aria-hidden="true">
+      <Icon size={14} strokeWidth={1.75} />
+    </span>
+  );
+}
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem("token") || "");
@@ -21,14 +87,12 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
   const [sortingAll, setSortingAll] = useState(false);
 
-  // Public view state
   const [approvedItems, setApprovedItems] = useState([]);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [levelFilter, setLevelFilter] = useState("All Levels");
   const [selectedItem, setSelectedItem] = useState(null);
 
-  // Dashboard state
   const [activeTab, setActiveTab] = useState("submissions");
   const [items, setItems] = useState([]);
   const [filter, setFilter] = useState("All");
@@ -225,6 +289,9 @@ export default function App() {
     return (
       <div className="container">
         <div className="login-card">
+          <div style={{ marginBottom: "1.25rem" }}>
+            <BrandLogo />
+          </div>
           <p className="eyebrow">Contributor · Reviewer · Admin</p>
           <h2>Staff Login</h2>
           <p className="subtitle" style={{ marginBottom: "1rem" }}>
@@ -245,7 +312,11 @@ export default function App() {
               onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
               required
             />
-            <button type="submit">Log In</button>
+            <button type="submit">
+              <span className="icon-btn-content">
+                <LogIn size={14} /> Log In
+              </span>
+            </button>
             <button
               type="button"
               className="btn-secondary"
@@ -262,7 +333,7 @@ export default function App() {
     );
   }
 
-  // ---------- PUBLIC LIBRARY (DEFAULT FOR VISITORS) ----------
+  // ---------- PUBLIC LIBRARY ----------
   if (!token || !user) {
     const categories = [
       "All",
@@ -286,31 +357,73 @@ export default function App() {
     return (
       <div className="container">
         <nav className="navbar">
-          <span className="brand">OpenReview</span>
+          <BrandLogo />
           <div className="top-actions">
-            <button onClick={() => setShowLogin(true)}>Staff Login</button>
+            <button onClick={() => setShowLogin(true)}>
+              <span className="icon-btn-content">
+                <LogIn size={14} /> Staff Login
+              </span>
+            </button>
           </div>
         </nav>
 
         <section className="hero-band">
           <div className="hero-inner">
-            <p className="eyebrow">Free Public Library · No Account Needed</p>
-            <h1>Peer-Reviewed Study Resources.</h1>
-            <p className="subtitle">
-              Pick a subject below to read AI summaries and download verified notes, slides, and guides.
-            </p>
-            <div className="kpi-strip">
+            <div className="hero-grid">
               <div>
-                <div className="kpi-num">{approvedItems.length}</div>
-                <div className="kpi-label">Approved Resources</div>
+                <p className="eyebrow">Free Public Library · No Account Needed</p>
+                <h1>Peer-Reviewed Study Resources.</h1>
+                <p className="subtitle">
+                  Browse by subject, read AI summaries, and download verified notes, slides, and guides.
+                </p>
+                <div className="kpi-strip">
+                  <div>
+                    <div className="kpi-num">{approvedItems.length}</div>
+                    <div className="kpi-label">Approved</div>
+                  </div>
+                  <div>
+                    <div className="kpi-num">{Math.max(categories.length - 1, 0)}</div>
+                    <div className="kpi-label">Subjects</div>
+                  </div>
+                  <div>
+                    <div className="kpi-num">100%</div>
+                    <div className="kpi-label">Verified</div>
+                  </div>
+                </div>
               </div>
-              <div>
-                <div className="kpi-num">{Math.max(categories.length - 1, 0)}</div>
-                <div className="kpi-label">AI-Sorted Subjects</div>
-              </div>
-              <div>
-                <div className="kpi-num">100%</div>
-                <div className="kpi-label">Peer Reviewed</div>
+
+              {/* Visual 3-Step Workflow Card */}
+              <div className="workflow-visual" aria-label="How OpenReview works">
+                <p className="eyebrow" style={{ marginBottom: "0.5rem" }}>
+                  How It Works
+                </p>
+                <div className="workflow-step">
+                  <div className="step-icon" aria-hidden="true">
+                    <FileUp size={16} />
+                  </div>
+                  <div>
+                    <div className="step-title">1. Educators Upload</div>
+                    <div className="step-desc">PDF, DOCX, and PPTX study material.</div>
+                  </div>
+                </div>
+                <div className="workflow-step">
+                  <div className="step-icon" aria-hidden="true">
+                    <Sparkles size={16} />
+                  </div>
+                  <div>
+                    <div className="step-title">2. Gemini AI Sorts</div>
+                    <div className="step-desc">Auto-tags subject, level, and summary.</div>
+                  </div>
+                </div>
+                <div className="workflow-step">
+                  <div className="step-icon" aria-hidden="true">
+                    <ShieldCheck size={16} />
+                  </div>
+                  <div>
+                    <div className="step-title">3. Reviewers Approve</div>
+                    <div className="step-desc">Published free for everyone to download.</div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -319,11 +432,14 @@ export default function App() {
         {error && <p className="error">{error}</p>}
 
         <div className="toolbar-row">
-          <input
-            placeholder="Search by topic, title, or author..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+          <div className="search-wrap">
+            <Search size={16} aria-hidden="true" />
+            <input
+              placeholder="Search by topic, title, or author..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
           <select value={levelFilter} onChange={(e) => setLevelFilter(e.target.value)}>
             {LEVELS.map((lvl) => (
               <option key={lvl} value={lvl}>
@@ -349,60 +465,74 @@ export default function App() {
           <div className="panel">No approved resources match your filter yet.</div>
         ) : (
           <div className="resource-grid">
-            {filteredApproved.map((item) => (
-              <article className="card" key={item._id}>
-                <div>
-                  <p className="eyebrow">
-                    {item.aiCategory || item.subject} · {item.aiLevel || "Intermediate"}
-                  </p>
-                  <h3>{item.title}</h3>
-                  <p className="meta">By {item.authorName}</p>
-                  <p className="card-clamp">{item.aiSummary || item.description}</p>
-                </div>
+            {filteredApproved.map((item) => {
+              const cat = item.aiCategory || item.subject || "General";
+              return (
+                <article className="card" key={item._id}>
+                  <div>
+                    <div className="card-top-row">
+                      <span className="subject-chip">
+                        <SubjectIcon category={cat} />
+                        {cat}
+                      </span>
+                      <span className="badge">{item.aiLevel || "Intermediate"}</span>
+                    </div>
+                    <h3>{item.title}</h3>
+                    <p className="meta">By {item.authorName}</p>
+                    <p className="card-clamp">{item.aiSummary || item.description}</p>
+                  </div>
 
-                <div className="card-actions">
-                  <button
-                    className="btn-secondary"
-                    onClick={() => setSelectedItem(item)}
-                  >
-                    Read Details
-                  </button>
-                  {item.fileUrl && (
-                    <a
-                      className="btn-link"
-                      href={`${SERVER_BASE}${item.fileUrl}`}
-                      target="_blank"
-                      rel="noreferrer"
+                  <div className="card-actions">
+                    <button
+                      className="btn-secondary"
+                      onClick={() => setSelectedItem(item)}
                     >
-                      Download File
-                    </a>
-                  )}
-                  {!item.fileUrl && item.resourceUrl && (
-                    <a
-                      className="btn-link"
-                      href={item.resourceUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Open Link
-                    </a>
-                  )}
-                </div>
-              </article>
-            ))}
+                      <span className="icon-btn-content">
+                        <Eye size={14} /> Details
+                      </span>
+                    </button>
+                    {item.fileUrl && (
+                      <a
+                        className="btn-link"
+                        href={`${SERVER_BASE}${item.fileUrl}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <span className="icon-btn-content">
+                          <Download size={14} /> Download
+                        </span>
+                      </a>
+                    )}
+                    {!item.fileUrl && item.resourceUrl && (
+                      <a
+                        className="btn-link"
+                        href={item.resourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <span className="icon-btn-content">
+                          <ExternalLink size={14} /> Open Link
+                        </span>
+                      </a>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
 
-        {/* CLEAN DETAIL MODAL */}
+        {/* DETAIL MODAL */}
         {selectedItem && (
           <div className="modal-backdrop" onClick={() => setSelectedItem(null)}>
             <div className="modal-box" onClick={(e) => e.stopPropagation()}>
               <div className="item-header">
                 <div>
-                  <p className="eyebrow">
+                  <span className="subject-chip" style={{ marginBottom: "0.5rem" }}>
+                    <SubjectIcon category={selectedItem.aiCategory || selectedItem.subject} />
                     {selectedItem.aiCategory || selectedItem.subject} ·{" "}
                     {selectedItem.aiLevel || "Intermediate"}
-                  </p>
+                  </span>
                   <h2>{selectedItem.title}</h2>
                 </div>
                 <button
@@ -410,7 +540,7 @@ export default function App() {
                   aria-label="Close details"
                   onClick={() => setSelectedItem(null)}
                 >
-                  Close
+                  <X size={15} />
                 </button>
               </div>
               <p className="meta">
@@ -420,7 +550,10 @@ export default function App() {
 
               {selectedItem.aiSummary && (
                 <div className="ai-summary">
-                  <strong>AI Summary:</strong> {selectedItem.aiSummary}
+                  <span className="icon-btn-content" style={{ marginBottom: "0.25rem" }}>
+                    <Sparkles size={14} /> <strong>AI Summary</strong>
+                  </span>
+                  <p>{selectedItem.aiSummary}</p>
                 </div>
               )}
 
@@ -442,7 +575,9 @@ export default function App() {
                     target="_blank"
                     rel="noreferrer"
                   >
-                    Download {selectedItem.fileName || "File"}
+                    <span className="icon-btn-content">
+                      <Download size={14} /> Download {selectedItem.fileName || "File"}
+                    </span>
                   </a>
                 )}
                 {selectedItem.resourceUrl && (
@@ -452,7 +587,9 @@ export default function App() {
                     target="_blank"
                     rel="noreferrer"
                   >
-                    Open External Link
+                    <span className="icon-btn-content">
+                      <ExternalLink size={14} /> Open External Link
+                    </span>
                   </a>
                 )}
               </div>
@@ -470,11 +607,9 @@ export default function App() {
   return (
     <div className="container">
       <nav className="navbar">
-        <div>
-          <span className="brand">OpenReview</span>
-          <span className="role-pill" style={{ marginLeft: "0.75rem" }}>
-            {user.role}
-          </span>
+        <div className="brand-wrap">
+          <BrandLogo />
+          <span className="role-pill">{user.role}</span>
         </div>
         <div className="top-actions">
           <span className="meta" style={{ marginTop: 0 }}>
@@ -486,11 +621,15 @@ export default function App() {
               onClick={handleAiSortAll}
               disabled={sortingAll}
             >
-              {sortingAll ? "Sorting..." : "AI Sort All"}
+              <span className="icon-btn-content">
+                <Sparkles size={14} /> {sortingAll ? "Sorting..." : "AI Sort All"}
+              </span>
             </button>
           )}
           <button className="btn-secondary" onClick={handleLogout}>
-            Log Out
+            <span className="icon-btn-content">
+              <LogOut size={14} /> Log Out
+            </span>
           </button>
         </div>
       </nav>
@@ -498,20 +637,23 @@ export default function App() {
       {error && <p className="error">{error}</p>}
       {success && <p className="success">{success}</p>}
 
-      {/* ROLE TABS */}
       <div className="tabs">
         <button
           className={`tab-btn ${activeTab === "submissions" ? "active" : ""}`}
           onClick={() => setActiveTab("submissions")}
         >
-          Submissions ({items.length})
+          <span className="icon-btn-content">
+            <FileText size={14} /> Submissions ({items.length})
+          </span>
         </button>
         {user.role === "contributor" && (
           <button
             className={`tab-btn ${activeTab === "submit" ? "active" : ""}`}
             onClick={() => setActiveTab("submit")}
           >
-            + Upload New Resource
+            <span className="icon-btn-content">
+              <Upload size={14} /> Upload Resource
+            </span>
           </button>
         )}
         {user.role === "admin" && (
@@ -519,7 +661,9 @@ export default function App() {
             className={`tab-btn ${activeTab === "users" ? "active" : ""}`}
             onClick={() => setActiveTab("users")}
           >
-            Manage Accounts ({users.length})
+            <span className="icon-btn-content">
+              <Users size={14} /> Accounts ({users.length})
+            </span>
           </button>
         )}
       </div>
@@ -570,7 +714,9 @@ export default function App() {
                 </div>
                 {u.role !== "admin" && (
                   <button className="btn-danger" onClick={() => handleDeleteUser(u._id)}>
-                    Remove
+                    <span className="icon-btn-content">
+                      <Trash2 size={13} /> Remove
+                    </span>
                   </button>
                 )}
               </div>
@@ -627,13 +773,16 @@ export default function App() {
               required
             />
             <button type="submit" disabled={submitting}>
-              {submitting ? "Uploading & Sorting with AI..." : "Submit for Review"}
+              <span className="icon-btn-content">
+                <Upload size={14} />{" "}
+                {submitting ? "Uploading & Sorting with AI..." : "Submit for Review"}
+              </span>
             </button>
           </form>
         </div>
       )}
 
-      {/* SUBMISSIONS TAB (ALL ROLES) */}
+      {/* SUBMISSIONS TAB */}
       {activeTab === "submissions" && (
         <>
           <div className="filters">
@@ -653,19 +802,23 @@ export default function App() {
           ) : (
             <div className="resource-grid">
               {visibleItems.map((item) => {
+                const cat = item.aiCategory || item.subject || "General";
                 const currentReview = reviewInputs[item._id] || {};
                 const isReviewOpen = openReviewId === item._id;
                 return (
                   <article className="card" key={item._id}>
                     <div>
-                      <div className="item-header">
-                        <p className="eyebrow">
-                          {item.aiCategory || item.subject} · {item.aiLevel || "Intermediate"}
-                        </p>
+                      <div className="card-top-row">
+                        <span className="subject-chip">
+                          <SubjectIcon category={cat} />
+                          {cat}
+                        </span>
                         <span className={`badge ${item.status}`}>{item.status}</span>
                       </div>
                       <h3>{item.title}</h3>
-                      <p className="meta">By {item.authorName}</p>
+                      <p className="meta">
+                        By {item.authorName} · {item.aiLevel || "Intermediate"}
+                      </p>
                       <p className="card-clamp">{item.aiSummary || item.description}</p>
 
                       {item.reviews.length > 0 && (
@@ -688,7 +841,9 @@ export default function App() {
                             target="_blank"
                             rel="noreferrer"
                           >
-                            View File
+                            <span className="icon-btn-content">
+                              <Download size={14} /> File
+                            </span>
                           </a>
                         )}
                         {user.role === "reviewer" && (
@@ -697,7 +852,9 @@ export default function App() {
                               setOpenReviewId(isReviewOpen ? null : item._id)
                             }
                           >
-                            {isReviewOpen ? "Cancel" : "Review"}
+                            <span className="icon-btn-content">
+                              <CheckCircle2 size={14} /> {isReviewOpen ? "Cancel" : "Review"}
+                            </span>
                           </button>
                         )}
                         {user.role === "admin" && (
@@ -705,7 +862,9 @@ export default function App() {
                             className="btn-danger"
                             onClick={() => handleDeleteContent(item._id)}
                           >
-                            Delete
+                            <span className="icon-btn-content">
+                              <Trash2 size={13} /> Delete
+                            </span>
                           </button>
                         )}
                       </div>
