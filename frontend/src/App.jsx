@@ -21,17 +21,19 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
   const [sortingAll, setSortingAll] = useState(false);
 
-  // Public approved content & AI sorting filters
+  // Public view state
   const [approvedItems, setApprovedItems] = useState([]);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [levelFilter, setLevelFilter] = useState("All Levels");
+  const [selectedItem, setSelectedItem] = useState(null);
 
-  // Dashboard content & filter
+  // Dashboard state
+  const [activeTab, setActiveTab] = useState("submissions");
   const [items, setItems] = useState([]);
   const [filter, setFilter] = useState("All");
+  const [openReviewId, setOpenReviewId] = useState(null);
 
-  // Contributor form state + file upload
   const [contentForm, setContentForm] = useState({
     title: "",
     subject: "",
@@ -41,10 +43,7 @@ export default function App() {
   const [selectedFile, setSelectedFile] = useState(null);
   const fileInputRef = useRef(null);
 
-  // Reviewer inputs keyed by content _id
   const [reviewInputs, setReviewInputs] = useState({});
-
-  // Admin state
   const [users, setUsers] = useState([]);
   const [newUserForm, setNewUserForm] = useState({
     name: "",
@@ -61,6 +60,7 @@ export default function App() {
     setToken("");
     setUser(null);
     setShowLogin(false);
+    setActiveTab("submissions");
     setItems([]);
     setUsers([]);
     setError("");
@@ -71,8 +71,8 @@ export default function App() {
     try {
       const res = await axios.get(`${API_BASE}/contents/approved`);
       setApprovedItems(res.data);
-    } catch (err) {
-      setError("Could not load approved content. Make sure the backend is running.");
+    } catch {
+      setError("Could not load resources. Please wait a moment if the server is waking up.");
     }
   };
 
@@ -116,9 +116,10 @@ export default function App() {
       setToken(res.data.token);
       setUser(res.data.user);
       setShowLogin(false);
+      setActiveTab(res.data.user.role === "contributor" ? "submit" : "submissions");
       setLoginForm({ userId: "", password: "" });
     } catch (err) {
-      setError(err.response?.data?.error || "Login failed. Check your User ID and password.");
+      setError(err.response?.data?.error || "Invalid User ID or password.");
     }
   };
 
@@ -128,24 +129,21 @@ export default function App() {
     setSuccess("");
     try {
       const res = await axios.post(`${API_BASE}/auth/users`, newUserForm, authHeaders);
-      setSuccess(
-        `Created ${res.data.role} account for ${res.data.name} (User ID: ${res.data.userId}).`
-      );
+      setSuccess(`Created ${res.data.role}: ${res.data.name} (${res.data.userId}).`);
       setNewUserForm({ name: "", userId: "", password: "", role: "contributor" });
       fetchUsers();
     } catch (err) {
-      setError(err.response?.data?.error || "Failed to create user.");
+      setError(err.response?.data?.error || "Failed to create account.");
     }
   };
 
   const handleDeleteUser = async (id) => {
     setError("");
-    setSuccess("");
     try {
       await axios.delete(`${API_BASE}/auth/users/${id}`, authHeaders);
       fetchUsers();
     } catch (err) {
-      setError(err.response?.data?.error || "Failed to delete user.");
+      setError(err.response?.data?.error || "Failed to remove user.");
     }
   };
 
@@ -160,18 +158,15 @@ export default function App() {
       formData.append("subject", contentForm.subject);
       formData.append("resourceUrl", contentForm.resourceUrl);
       formData.append("description", contentForm.description);
-      if (selectedFile) {
-        formData.append("file", selectedFile);
-      }
+      if (selectedFile) formData.append("file", selectedFile);
 
       const res = await axios.post(`${API_BASE}/contents`, formData, authHeaders);
       setContentForm({ title: "", subject: "", resourceUrl: "", description: "" });
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
-      setSuccess(
-        `Submitted and auto-sorted into "${res.data.aiCategory}" (${res.data.aiLevel}) by Gemini AI.`
-      );
+      setSuccess(`Uploaded and auto-sorted into "${res.data.aiCategory}" (${res.data.aiLevel}).`);
       fetchItems();
+      setActiveTab("submissions");
     } catch (err) {
       setError(err.response?.data?.error || "Failed to submit content.");
     } finally {
@@ -203,14 +198,12 @@ export default function App() {
     try {
       await axios.post(
         `${API_BASE}/contents/${id}/review`,
-        {
-          comment: review.comment,
-          decision: review.decision || "Under Review",
-        },
+        { comment: review.comment, decision: review.decision || "Under Review" },
         authHeaders
       );
       setReviewInputs((prev) => ({ ...prev, [id]: {} }));
-      setSuccess("Review submitted.");
+      setOpenReviewId(null);
+      setSuccess("Review saved.");
       fetchItems();
     } catch (err) {
       setError(err.response?.data?.error || "Failed to submit review.");
@@ -227,38 +220,20 @@ export default function App() {
     }
   };
 
-  const renderAiMeta = (item) => (
-    <>
-      {item.aiSummary && (
-        <div className="ai-summary">
-          <strong>AI Summary:</strong> {item.aiSummary}
-        </div>
-      )}
-      {Array.isArray(item.aiTags) && item.aiTags.length > 0 && (
-        <div className="tag-row">
-          {item.aiTags.map((tag, idx) => (
-            <span className="tag" key={idx}>
-              {tag}
-            </span>
-          ))}
-        </div>
-      )}
-    </>
-  );
-
   // ---------- LOGIN VIEW ----------
   if (!token && showLogin) {
     return (
       <div className="container">
-        <div className="card login-card">
-          <h1>OpenReview Login</h1>
-          <p className="subtitle">
-            Sign in with the permanent User ID and password provided by your Admin.
+        <div className="login-card">
+          <p className="eyebrow">Contributor · Reviewer · Admin</p>
+          <h2>Staff Login</h2>
+          <p className="subtitle" style={{ marginBottom: "1rem" }}>
+            Use the permanent User ID and password issued by your Admin.
           </p>
           {error && <p className="error">{error}</p>}
           <form className="form-grid" onSubmit={handleLogin}>
             <input
-              placeholder="User ID (e.g., admin01)"
+              placeholder="User ID"
               value={loginForm.userId}
               onChange={(e) => setLoginForm({ ...loginForm, userId: e.target.value })}
               required
@@ -279,7 +254,7 @@ export default function App() {
                 setError("");
               }}
             >
-              Back to Approved Content
+              Back to Library
             </button>
           </form>
         </div>
@@ -287,7 +262,7 @@ export default function App() {
     );
   }
 
-  // ---------- PUBLIC HOMEPAGE (AUTO-SORTED BY AI CATEGORY & LEVEL) ----------
+  // ---------- PUBLIC LIBRARY (DEFAULT FOR VISITORS) ----------
   if (!token || !user) {
     const categories = [
       "All",
@@ -310,25 +285,42 @@ export default function App() {
 
     return (
       <div className="container">
-        <div className="topbar">
-          <div>
-            <h1>Open Educational Resources</h1>
-            <p className="subtitle" style={{ marginBottom: 0 }}>
-              Peer-reviewed educational content, automatically sorted by Gemini AI.
-            </p>
-          </div>
+        <nav className="navbar">
+          <span className="brand">OpenReview</span>
           <div className="top-actions">
-            <button onClick={() => setShowLogin(true)}>Login</button>
+            <button onClick={() => setShowLogin(true)}>Staff Login</button>
           </div>
-        </div>
+        </nav>
+
+        <section className="hero-band">
+          <div className="hero-inner">
+            <p className="eyebrow">Free Public Library · No Account Needed</p>
+            <h1>Peer-Reviewed Study Resources.</h1>
+            <p className="subtitle">
+              Pick a subject below to read AI summaries and download verified notes, slides, and guides.
+            </p>
+            <div className="kpi-strip">
+              <div>
+                <div className="kpi-num">{approvedItems.length}</div>
+                <div className="kpi-label">Approved Resources</div>
+              </div>
+              <div>
+                <div className="kpi-num">{Math.max(categories.length - 1, 0)}</div>
+                <div className="kpi-label">AI-Sorted Subjects</div>
+              </div>
+              <div>
+                <div className="kpi-num">100%</div>
+                <div className="kpi-label">Peer Reviewed</div>
+              </div>
+            </div>
+          </div>
+        </section>
 
         {error && <p className="error">{error}</p>}
 
         <div className="toolbar-row">
           <input
-            className="search-input"
-            style={{ marginBottom: 0 }}
-            placeholder="Search by title, AI category, author, or tag..."
+            placeholder="Search by topic, title, or author..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -354,67 +346,140 @@ export default function App() {
         </div>
 
         {filteredApproved.length === 0 ? (
-          <div className="card">No approved educational content matches your filters.</div>
+          <div className="panel">No approved resources match your filter yet.</div>
         ) : (
-          filteredApproved.map((item) => (
-            <div className="card" key={item._id}>
-              <div className="item-header">
-                <h3>{item.title}</h3>
+          <div className="resource-grid">
+            {filteredApproved.map((item) => (
+              <article className="card" key={item._id}>
                 <div>
-                  <span className="badge">{item.aiCategory || item.subject}</span>{" "}
-                  <span className="badge Approved">{item.aiLevel || "Intermediate"}</span>
+                  <p className="eyebrow">
+                    {item.aiCategory || item.subject} · {item.aiLevel || "Intermediate"}
+                  </p>
+                  <h3>{item.title}</h3>
+                  <p className="meta">By {item.authorName}</p>
+                  <p className="card-clamp">{item.aiSummary || item.description}</p>
                 </div>
+
+                <div className="card-actions">
+                  <button
+                    className="btn-secondary"
+                    onClick={() => setSelectedItem(item)}
+                  >
+                    Read Details
+                  </button>
+                  {item.fileUrl && (
+                    <a
+                      className="btn-link"
+                      href={`${SERVER_BASE}${item.fileUrl}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Download File
+                    </a>
+                  )}
+                  {!item.fileUrl && item.resourceUrl && (
+                    <a
+                      className="btn-link"
+                      href={item.resourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open Link
+                    </a>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+
+        {/* CLEAN DETAIL MODAL */}
+        {selectedItem && (
+          <div className="modal-backdrop" onClick={() => setSelectedItem(null)}>
+            <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+              <div className="item-header">
+                <div>
+                  <p className="eyebrow">
+                    {selectedItem.aiCategory || selectedItem.subject} ·{" "}
+                    {selectedItem.aiLevel || "Intermediate"}
+                  </p>
+                  <h2>{selectedItem.title}</h2>
+                </div>
+                <button
+                  className="btn-secondary"
+                  aria-label="Close details"
+                  onClick={() => setSelectedItem(null)}
+                >
+                  Close
+                </button>
               </div>
               <p className="meta">
-                Author: <strong>{item.authorName}</strong> | Subject:{" "}
-                <strong>{item.subject}</strong>
+                Author: <strong>{selectedItem.authorName}</strong>
               </p>
-              <p>{item.description}</p>
-              {renderAiMeta(item)}
-              <div>
-                {item.fileUrl && (
+              <p style={{ marginTop: "1rem" }}>{selectedItem.description}</p>
+
+              {selectedItem.aiSummary && (
+                <div className="ai-summary">
+                  <strong>AI Summary:</strong> {selectedItem.aiSummary}
+                </div>
+              )}
+
+              {Array.isArray(selectedItem.aiTags) && selectedItem.aiTags.length > 0 && (
+                <div className="tag-row">
+                  {selectedItem.aiTags.map((tag, idx) => (
+                    <span className="tag" key={idx}>
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="card-actions" style={{ marginTop: "1.5rem" }}>
+                {selectedItem.fileUrl && (
                   <a
-                    className="file-link"
-                    href={`${SERVER_BASE}${item.fileUrl}`}
+                    className="btn-link"
+                    href={`${SERVER_BASE}${selectedItem.fileUrl}`}
                     target="_blank"
                     rel="noreferrer"
                   >
-                    Download / View File ({item.fileName || "Attachment"})
+                    Download {selectedItem.fileName || "File"}
                   </a>
                 )}
-                {item.resourceUrl && (
+                {selectedItem.resourceUrl && (
                   <a
-                    className="file-link"
-                    href={item.resourceUrl}
+                    className="btn-link btn-secondary"
+                    href={selectedItem.resourceUrl}
                     target="_blank"
                     rel="noreferrer"
                   >
-                    Open Resource Link
+                    Open External Link
                   </a>
                 )}
               </div>
             </div>
-          ))
+          </div>
         )}
       </div>
     );
   }
 
+  // ---------- LOGGED-IN ROLE DASHBOARD ----------
   const visibleItems =
     filter === "All" ? items : items.filter((item) => item.status === filter);
 
-  // ---------- LOGGED-IN ROLE DASHBOARD ----------
   return (
     <div className="container">
-      <div className="topbar">
+      <nav className="navbar">
         <div>
-          <h1>Open Educational Content Review Workflow</h1>
-          <p className="subtitle" style={{ marginBottom: 0 }}>
-            Signed in as <strong>{user.name}</strong> ({user.userId})
-            <span className="role-pill">{user.role}</span>
-          </p>
+          <span className="brand">OpenReview</span>
+          <span className="role-pill" style={{ marginLeft: "0.75rem" }}>
+            {user.role}
+          </span>
         </div>
         <div className="top-actions">
+          <span className="meta" style={{ marginTop: 0 }}>
+            {user.name} ({user.userId})
+          </span>
           {user.role === "admin" && (
             <button
               className="btn-secondary"
@@ -428,32 +493,58 @@ export default function App() {
             Log Out
           </button>
         </div>
-      </div>
+      </nav>
 
       {error && <p className="error">{error}</p>}
       {success && <p className="success">{success}</p>}
 
-      {/* ADMIN-ONLY */}
-      {user.role === "admin" && (
-        <>
-          <div className="card">
-            <h2>Create Permanent Contributor / Reviewer Account</h2>
+      {/* ROLE TABS */}
+      <div className="tabs">
+        <button
+          className={`tab-btn ${activeTab === "submissions" ? "active" : ""}`}
+          onClick={() => setActiveTab("submissions")}
+        >
+          Submissions ({items.length})
+        </button>
+        {user.role === "contributor" && (
+          <button
+            className={`tab-btn ${activeTab === "submit" ? "active" : ""}`}
+            onClick={() => setActiveTab("submit")}
+          >
+            + Upload New Resource
+          </button>
+        )}
+        {user.role === "admin" && (
+          <button
+            className={`tab-btn ${activeTab === "users" ? "active" : ""}`}
+            onClick={() => setActiveTab("users")}
+          >
+            Manage Accounts ({users.length})
+          </button>
+        )}
+      </div>
+
+      {/* ADMIN TAB: MANAGE ACCOUNTS */}
+      {user.role === "admin" && activeTab === "users" && (
+        <div className="resource-grid">
+          <div className="panel">
+            <h2>Create Permanent Account</h2>
             <form className="form-grid" onSubmit={handleCreateUser}>
               <input
-                placeholder="Full Name (e.g., Dr. Ananya Rao)"
+                placeholder="Full Name"
                 value={newUserForm.name}
                 onChange={(e) => setNewUserForm({ ...newUserForm, name: e.target.value })}
                 required
               />
               <input
-                placeholder="Permanent User ID (e.g., contrib01 or rev01)"
+                placeholder="Permanent User ID (e.g., contrib01)"
                 value={newUserForm.userId}
                 onChange={(e) => setNewUserForm({ ...newUserForm, userId: e.target.value })}
                 required
               />
               <input
                 type="text"
-                placeholder="Permanent Password (share this with the user)"
+                placeholder="Permanent Password"
                 value={newUserForm.password}
                 onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
                 required
@@ -465,16 +556,16 @@ export default function App() {
                 <option value="contributor">Contributor</option>
                 <option value="reviewer">Reviewer</option>
               </select>
-              <button type="submit">Create Permanent Account</button>
+              <button type="submit">Create Account</button>
             </form>
           </div>
 
-          <div className="card">
-            <h2>Registered Accounts ({users.length})</h2>
+          <div className="panel">
+            <h2>Registered Accounts</h2>
             {users.map((u) => (
               <div className="user-row" key={u._id}>
                 <div>
-                  <strong>{u.name}</strong> — User ID: <code>{u.userId}</code>
+                  <strong>{u.name}</strong> · <code>{u.userId}</code>{" "}
                   <span className="role-pill">{u.role}</span>
                 </div>
                 {u.role !== "admin" && (
@@ -485,43 +576,39 @@ export default function App() {
               </div>
             ))}
           </div>
-        </>
+        </div>
       )}
 
-      {/* CONTRIBUTOR-ONLY */}
-      {user.role === "contributor" && (
-        <div className="card">
-          <h2>Submit New Educational Content</h2>
+      {/* CONTRIBUTOR TAB: UPLOAD FORM */}
+      {user.role === "contributor" && activeTab === "submit" && (
+        <div className="panel" style={{ maxWidth: "40rem" }}>
+          <h2>Upload Educational Resource</h2>
+          <p className="subtitle" style={{ marginBottom: "1rem" }}>
+            Gemini AI will automatically categorize, tag, and summarize your upload.
+          </p>
           <form className="form-grid" onSubmit={handleContentSubmit}>
             <input
-              placeholder="Content Title"
+              placeholder="Resource Title"
               value={contentForm.title}
               onChange={(e) => setContentForm({ ...contentForm, title: e.target.value })}
               required
             />
             <input
-              placeholder="Subject (e.g., Computer Science, Mathematics)"
+              placeholder="Subject (e.g., Physics, Computer Science)"
               value={contentForm.subject}
               onChange={(e) => setContentForm({ ...contentForm, subject: e.target.value })}
               required
             />
             <input
-              placeholder="Resource URL (optional)"
+              placeholder="External Resource URL (optional)"
               value={contentForm.resourceUrl}
               onChange={(e) =>
                 setContentForm({ ...contentForm, resourceUrl: e.target.value })
               }
             />
             <div>
-              <label
-                style={{
-                  fontSize: "13px",
-                  color: "#4b5563",
-                  display: "block",
-                  marginBottom: "4px",
-                }}
-              >
-                Upload Document (PDF, DOC, DOCX, PPT, PPTX — auto-sorted by Gemini AI)
+              <label className="eyebrow" style={{ display: "block" }}>
+                Attach File (PDF, DOC, DOCX, PPT, PPTX)
               </label>
               <input
                 ref={fileInputRef}
@@ -532,7 +619,7 @@ export default function App() {
             </div>
             <textarea
               rows="3"
-              placeholder="Short description of the educational resource"
+              placeholder="Short description"
               value={contentForm.description}
               onChange={(e) =>
                 setContentForm({ ...contentForm, description: e.target.value })
@@ -546,121 +633,123 @@ export default function App() {
         </div>
       )}
 
-      {/* SUBMISSIONS LIST (ALL LOGGED-IN ROLES) */}
-      <div className="filters">
-        {STATUSES.map((st) => (
-          <button
-            key={st}
-            className={`filter-btn ${filter === st ? "active" : ""}`}
-            onClick={() => setFilter(st)}
-          >
-            {st}
-          </button>
-        ))}
-      </div>
+      {/* SUBMISSIONS TAB (ALL ROLES) */}
+      {activeTab === "submissions" && (
+        <>
+          <div className="filters">
+            {STATUSES.map((st) => (
+              <button
+                key={st}
+                className={`filter-btn ${filter === st ? "active" : ""}`}
+                onClick={() => setFilter(st)}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
 
-      {visibleItems.length === 0 ? (
-        <div className="card">No content submissions found.</div>
-      ) : (
-        visibleItems.map((item) => {
-          const currentReview = reviewInputs[item._id] || {};
-          return (
-            <div className="card" key={item._id}>
-              <div className="item-header">
-                <h3>{item.title}</h3>
-                <div>
-                  <span className="badge">{item.aiCategory || item.subject}</span>{" "}
-                  <span className={`badge ${item.status}`}>{item.status}</span>
-                </div>
-              </div>
-              <p className="meta">
-                Author: <strong>{item.authorName}</strong> | Subject:{" "}
-                <strong>{item.subject}</strong> | AI Level:{" "}
-                <strong>{item.aiLevel || "Intermediate"}</strong>
-              </p>
-              <p>{item.description}</p>
-              {renderAiMeta(item)}
-              <div>
-                {item.fileUrl && (
-                  <a
-                    className="file-link"
-                    href={`${SERVER_BASE}${item.fileUrl}`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Download / View File ({item.fileName || "Attachment"})
-                  </a>
-                )}
-                {item.resourceUrl && (
-                  <a
-                    className="file-link"
-                    href={item.resourceUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Open Resource Link
-                  </a>
-                )}
-              </div>
-
-              <div className="review-box">
-                <strong>Reviews ({item.reviews.length})</strong>
-                {item.reviews.map((rev) => (
-                  <div className="review-item" key={rev._id}>
-                    <strong>{rev.reviewerName}</strong> marked as{" "}
-                    <strong>{rev.decision}</strong>: {rev.comment}
-                  </div>
-                ))}
-
-                {user.role === "reviewer" && (
-                  <form
-                    className="form-grid"
-                    onSubmit={(e) => handleReviewSubmit(e, item._id)}
-                  >
-                    <select
-                      value={currentReview.decision || "Under Review"}
-                      onChange={(e) =>
-                        setReviewInputs({
-                          ...reviewInputs,
-                          [item._id]: { ...currentReview, decision: e.target.value },
-                        })
-                      }
-                    >
-                      <option value="Under Review">Under Review</option>
-                      <option value="Approved">Approved</option>
-                      <option value="Revision Requested">Revision Requested</option>
-                    </select>
-                    <input
-                      placeholder="Review feedback / comments"
-                      value={currentReview.comment || ""}
-                      onChange={(e) =>
-                        setReviewInputs({
-                          ...reviewInputs,
-                          [item._id]: { ...currentReview, comment: e.target.value },
-                        })
-                      }
-                      required
-                    />
+          {visibleItems.length === 0 ? (
+            <div className="panel">No submissions found.</div>
+          ) : (
+            <div className="resource-grid">
+              {visibleItems.map((item) => {
+                const currentReview = reviewInputs[item._id] || {};
+                const isReviewOpen = openReviewId === item._id;
+                return (
+                  <article className="card" key={item._id}>
                     <div>
-                      <button type="submit">Submit Review</button>
-                    </div>
-                  </form>
-                )}
+                      <div className="item-header">
+                        <p className="eyebrow">
+                          {item.aiCategory || item.subject} · {item.aiLevel || "Intermediate"}
+                        </p>
+                        <span className={`badge ${item.status}`}>{item.status}</span>
+                      </div>
+                      <h3>{item.title}</h3>
+                      <p className="meta">By {item.authorName}</p>
+                      <p className="card-clamp">{item.aiSummary || item.description}</p>
 
-                {user.role === "admin" && (
-                  <div style={{ marginTop: "10px" }}>
-                    <button
-                      className="btn-danger"
-                      onClick={() => handleDeleteContent(item._id)}
-                    >
-                      Delete Submission
-                    </button>
-                  </div>
-                )}
-              </div>
+                      {item.reviews.length > 0 && (
+                        <div className="review-box">
+                          <p className="eyebrow">Latest Review ({item.reviews.length})</p>
+                          <div className="review-item">
+                            <strong>{item.reviews[item.reviews.length - 1].reviewerName}</strong>:{" "}
+                            {item.reviews[item.reviews.length - 1].comment}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <div className="card-actions">
+                        {item.fileUrl && (
+                          <a
+                            className="btn-link btn-secondary"
+                            href={`${SERVER_BASE}${item.fileUrl}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            View File
+                          </a>
+                        )}
+                        {user.role === "reviewer" && (
+                          <button
+                            onClick={() =>
+                              setOpenReviewId(isReviewOpen ? null : item._id)
+                            }
+                          >
+                            {isReviewOpen ? "Cancel" : "Review"}
+                          </button>
+                        )}
+                        {user.role === "admin" && (
+                          <button
+                            className="btn-danger"
+                            onClick={() => handleDeleteContent(item._id)}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+
+                      {user.role === "reviewer" && isReviewOpen && (
+                        <form
+                          className="form-grid"
+                          style={{ marginTop: "1rem" }}
+                          onSubmit={(e) => handleReviewSubmit(e, item._id)}
+                        >
+                          <select
+                            value={currentReview.decision || "Under Review"}
+                            onChange={(e) =>
+                              setReviewInputs({
+                                ...reviewInputs,
+                                [item._id]: { ...currentReview, decision: e.target.value },
+                              })
+                            }
+                          >
+                            <option value="Under Review">Under Review</option>
+                            <option value="Approved">Approved</option>
+                            <option value="Revision Requested">Revision Requested</option>
+                          </select>
+                          <input
+                            placeholder="Review comment"
+                            value={currentReview.comment || ""}
+                            onChange={(e) =>
+                              setReviewInputs({
+                                ...reviewInputs,
+                                [item._id]: { ...currentReview, comment: e.target.value },
+                              })
+                            }
+                            required
+                          />
+                          <button type="submit">Save Review</button>
+                        </form>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
             </div>
-          );
-        })
+          )}
+        </>
       )}
     </div>
   );
