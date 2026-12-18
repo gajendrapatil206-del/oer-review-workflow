@@ -1,1064 +1,1136 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import {
-  Atom,
-  Bookmark,
   BookOpen,
-  Briefcase,
-  Calculator,
-  Check,
-  CheckCircle2,
-  Copy,
-  Cpu,
-  Dna,
-  Download,
-  ExternalLink,
-  Eye,
-  FileText,
-  FlaskConical,
-  LayoutDashboard,
-  Library,
-  LogIn,
-  LogOut,
   Search,
   Sparkles,
+  Download,
   ThumbsUp,
-  Trash2,
-  UploadCloud,
+  Copy,
+  Check,
+  Eye,
+  Upload,
+  ShieldCheck,
   Users,
-  Wrench,
+  LogIn,
+  LogOut,
   X,
+  FileText,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  RefreshCw,
+  Trash2,
+  ChevronDown,
+  FolderOpen,
 } from "lucide-react";
 
-const SERVER_BASE = import.meta.env.VITE_API_URL || "http://localhost:5000";
-const API_BASE = `${SERVER_BASE}/api`;
-const STATUSES = ["All", "Pending", "Under Review", "Approved", "Revision Requested"];
-const LEVELS = ["All Levels", "Beginner", "Intermediate", "Advanced"];
+const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/$/, "");
 
-function getCategoryStyle(category) {
-  const map = {
-    "Computer Science": { cls: "cover-cs", Icon: Cpu },
-    Physics: { cls: "cover-physics", Icon: Atom },
-    Mathematics: { cls: "cover-math", Icon: Calculator },
-    Chemistry: { cls: "cover-chem", Icon: FlaskConical },
-    Biology: { cls: "cover-bio", Icon: Dna },
-    Engineering: { cls: "cover-eng", Icon: Wrench },
-    Humanities: { cls: "cover-hum", Icon: BookOpen },
-    "Business & Economics": { cls: "cover-biz", Icon: Briefcase },
-  };
-  return map[category] || { cls: "cover-gen", Icon: FileText };
+function getAuthorName(item) {
+  if (!item?.submittedBy) return "OpenReview Contributor";
+  if (typeof item.submittedBy === "object") {
+    return item.submittedBy.name || item.submittedBy.userId || "Contributor";
+  }
+  return item.submittedBy;
 }
 
 function getFileExt(item) {
-  const name = (item.fileName || "").toLowerCase();
-  if (name.endsWith(".pdf")) return { label: "PDF", cls: "pdf" };
-  if (name.endsWith(".doc") || name.endsWith(".docx")) return { label: "DOC", cls: "doc" };
-  if (name.endsWith(".ppt") || name.endsWith(".pptx")) return { label: "PPT", cls: "ppt" };
-  return { label: "LINK", cls: "link" };
+  const name = item?.fileName || item?.originalName || "";
+  const parts = name.split(".");
+  return parts.length > 1 ? parts.pop().toUpperCase() : "DOC";
+}
+
+function isPdf(item) {
+  return (
+    getFileExt(item) === "PDF" ||
+    (item?.fileMimeType || "").toLowerCase().includes("pdf")
+  );
 }
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem("token") || "");
   const [user, setUser] = useState(() => {
-    const saved = localStorage.getItem("user");
-    return saved ? JSON.parse(saved) : null;
+    try {
+      return JSON.parse(localStorage.getItem("user") || "null");
+    } catch {
+      return null;
+    }
   });
 
-  const [showLogin, setShowLogin] = useState(false);
-  const [loginForm, setLoginForm] = useState({ userId: "", password: "" });
+  const [activeTab, setActiveTab] = useState("library");
+  const [publicItems, setPublicItems] = useState([]);
+  const [staffItems, setStaffItems] = useState([]);
+  const [usersList, setUsersList] = useState([]);
 
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [sortingAll, setSortingAll] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [successMsg, setSuccessMsg] = useState("");
 
-  // Public Library State
-  const [approvedItems, setApprovedItems] = useState([]);
-  const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("All");
-  const [levelFilter, setLevelFilter] = useState("All Levels");
-  const [selectedItem, setSelectedItem] = useState(null);
-  const [pdfPreviewItem, setPdfPreviewItem] = useState(null);
+  // Filters
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("All");
+  const [selectedLevel, setSelectedLevel] = useState("All");
 
-  const [upvotedIds, setUpvotedIds] = useState(() => {
-    const saved = localStorage.getItem("upvotedIds");
-    return saved ? JSON.parse(saved) : [];
-  });
-  const [copiedId, setCopiedId] = useState(null);
+  // Interactive states
+  const [copiedId, setCopiedId] = useState("");
+  const [previewItem, setPreviewItem] = useState(null);
+  const [showLoginModal, setShowLoginModal] = useState(false);
 
-  // Logged-in Dashboard State
-  const [activeTab, setActiveTab] = useState("submissions");
-  const [items, setItems] = useState([]);
-  const [filter, setFilter] = useState("All");
-  const [openReviewId, setOpenReviewId] = useState(null);
+  // Login form
+  const [loginUserId, setLoginUserId] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
 
-  const [contentForm, setContentForm] = useState({
-    title: "",
-    subject: "",
-    resourceUrl: "",
-    description: "",
-  });
-  const [selectedFile, setSelectedFile] = useState(null);
-  const fileInputRef = useRef(null);
+  // Upload form
+  const [title, setTitle] = useState("");
+  const [subject, setSubject] = useState("");
+  const [description, setDescription] = useState("");
+  const [file, setFile] = useState(null);
+  const [uploading, setUploading] = useState(false);
 
-  const [reviewInputs, setReviewInputs] = useState({});
-  const [users, setUsers] = useState([]);
-  const [newUserForm, setNewUserForm] = useState({
-    name: "",
-    userId: "",
-    password: "",
-    role: "contributor",
-  });
+  // Reviewer notes per item
+  const [reviewNotesMap, setReviewNotesMap] = useState({});
 
-  const authHeaders = { headers: { Authorization: `Bearer ${token}` } };
+  // Admin create user form
+  const [newUserId, setNewUserId] = useState("");
+  const [newUserName, setNewUserName] = useState("");
+  const [newUserPassword, setNewUserPassword] = useState("");
+  const [newUserRole, setNewUserRole] = useState("contributor");
+  const [aiSortingAll, setAiSortingAll] = useState(false);
+
+  const authHeaders = useMemo(
+    () => (token ? { Authorization: `Bearer ${token}` } : {}),
+    [token]
+  );
+
+  const fetchPublicContents = async () => {
+    setLoading(true);
+    setErrorMsg("");
+    try {
+      const res = await axios.get(`${API_BASE}/api/contents/approved`);
+      setPublicItems(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      setErrorMsg(
+        "Could not load resources. The backend server may be waking up or restarting."
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchStaffContents = async () => {
+    if (!token) return;
+    try {
+      const res = await axios.get(`${API_BASE}/api/contents`, {
+        headers: authHeaders,
+      });
+      setStaffItems(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      // handled silently if unauthenticated
+    }
+  };
+
+  const fetchUsers = async () => {
+    if (!token || user?.role !== "admin") return;
+    try {
+      const res = await axios.get(`${API_BASE}/api/auth/users`, {
+        headers: authHeaders,
+      });
+      setUsersList(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    fetchPublicContents();
+  }, []);
+
+  useEffect(() => {
+    if (token && user) {
+      fetchStaffContents();
+      if (user.role === "admin") fetchUsers();
+    } else {
+      setStaffItems([]);
+      setUsersList([]);
+      setActiveTab("library");
+    }
+  }, [token, user]);
+
+  // Derived stats & categories
+  const categories = useMemo(() => {
+    const set = new Set();
+    publicItems.forEach((item) => {
+      if (item.aiCategory) set.add(item.aiCategory);
+      else if (item.subject) set.add(item.subject);
+    });
+    return ["All", ...Array.from(set).sort()];
+  }, [publicItems]);
+
+  const totalDownloads = useMemo(
+    () => publicItems.reduce((sum, item) => sum + (item.downloads || 0), 0),
+    [publicItems]
+  );
+
+  const filteredPublic = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return publicItems.filter((item) => {
+      const cat = item.aiCategory || item.subject || "";
+      const matchesCat = selectedCategory === "All" || cat === selectedCategory;
+      const matchesLevel =
+        selectedLevel === "All" || item.aiLevel === selectedLevel;
+      const matchesQuery =
+        !q ||
+        (item.title || "").toLowerCase().includes(q) ||
+        (item.subject || "").toLowerCase().includes(q) ||
+        (item.description || "").toLowerCase().includes(q) ||
+        (item.aiSummary || "").toLowerCase().includes(q) ||
+        getAuthorName(item).toLowerCase().includes(q) ||
+        (item.aiTags || []).some((t) => t.toLowerCase().includes(q));
+      return matchesCat && matchesLevel && matchesQuery;
+    });
+  }, [publicItems, selectedCategory, selectedLevel, searchQuery]);
+
+  // Handlers
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setLoginError("");
+    try {
+      const res = await axios.post(`${API_BASE}/api/auth/login`, {
+        userId: loginUserId.trim(),
+        password: loginPassword,
+      });
+      localStorage.setItem("token", res.data.token);
+      localStorage.setItem("user", JSON.stringify(res.data.user));
+      setToken(res.data.token);
+      setUser(res.data.user);
+      setShowLoginModal(false);
+      setLoginUserId("");
+      setLoginPassword("");
+      setSuccessMsg(`Signed in as ${res.data.user.name} (${res.data.user.role}).`);
+    } catch (err) {
+      setLoginError(err.response?.data?.message || "Invalid credentials.");
+    }
+  };
 
   const handleLogout = () => {
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     setToken("");
     setUser(null);
-    setShowLogin(false);
-    setActiveTab("submissions");
-    setItems([]);
-    setUsers([]);
-    setError("");
-    setSuccess("");
+    setActiveTab("library");
+    setSuccessMsg("Signed out.");
   };
 
-  const fetchApproved = async () => {
+  const handleHelpful = async (id) => {
     try {
-      const res = await axios.get(`${API_BASE}/contents/approved`);
-      setApprovedItems(res.data);
-      if (res.data.length > 0) {
-        setSelectedItem((prev) => prev || res.data[0]);
-      }
-    } catch {
-      setError("Could not load resources. Please wait a moment if the server is waking up.");
-    }
-  };
-
-  const fetchItems = async () => {
-    try {
-      const res = await axios.get(`${API_BASE}/contents`, authHeaders);
-      setItems(res.data);
-    } catch (err) {
-      if (err.response?.status === 401) handleLogout();
-      else setError(err.response?.data?.error || "Failed to load submissions.");
-    }
-  };
-
-  const fetchUsers = async () => {
-    try {
-      const res = await axios.get(`${API_BASE}/auth/users`, authHeaders);
-      setUsers(res.data);
-    } catch (err) {
-      if (err.response?.status === 401) handleLogout();
-      else setError(err.response?.data?.error || "Failed to load users.");
-    }
-  };
-
-  useEffect(() => {
-    if (token && user) {
-      fetchItems();
-      if (user.role === "admin") fetchUsers();
-    } else {
-      fetchApproved();
-    }
-  }, [token, user]);
-
-  const handleUpvote = async (id) => {
-    if (upvotedIds.includes(id)) return;
-    try {
-      const res = await axios.post(`${API_BASE}/contents/${id}/helpful`);
-      setApprovedItems((prev) =>
+      const res = await axios.post(`${API_BASE}/api/contents/${id}/helpful`);
+      const nextCount = res.data?.helpfulCount;
+      setPublicItems((prev) =>
         prev.map((item) =>
-          item._id === id ? { ...item, helpfulCount: res.data.helpfulCount } : item
+          item._id === id
+            ? {
+                ...item,
+                helpfulCount:
+                  typeof nextCount === "number"
+                    ? nextCount
+                    : (item.helpfulCount || 0) + 1,
+              }
+            : item
         )
       );
-      if (selectedItem?._id === id) {
-        setSelectedItem((prev) => ({ ...prev, helpfulCount: res.data.helpfulCount }));
-      }
-      const next = [...upvotedIds, id];
-      setUpvotedIds(next);
-      localStorage.setItem("upvotedIds", JSON.stringify(next));
     } catch {
-      // silent
+      setErrorMsg("Could not record helpful vote right now.");
     }
   };
 
   const handleCopyCitation = (item) => {
-    const year = new Date(item.createdAt || Date.now()).getFullYear();
-    const citation = `${item.authorName} (${year}). ${item.title} [${item.aiCategory || item.subject} Open Educational Resource]. OpenReview.`;
-    navigator.clipboard.writeText(citation);
+    const year = item.createdAt
+      ? new Date(item.createdAt).getFullYear()
+      : new Date().getFullYear();
+    const citation = `${getAuthorName(item)} (${year}). ${item.title}. OpenReview Educational Repository.`;
+    navigator.clipboard?.writeText(citation);
     setCopiedId(item._id);
-    setTimeout(() => setCopiedId(null), 2000);
+    setTimeout(() => setCopiedId(""), 2000);
   };
 
-  const handleLogin = async (e) => {
+  const handleUpload = async (e) => {
     e.preventDefault();
-    setError("");
-    setSuccess("");
+    if (!file) {
+      setErrorMsg("Please select a PDF, DOC, DOCX, PPT, or PPTX file.");
+      return;
+    }
+    setUploading(true);
+    setErrorMsg("");
+    setSuccessMsg("");
     try {
-      const res = await axios.post(`${API_BASE}/auth/login`, loginForm);
-      localStorage.setItem("token", res.data.token);
-      localStorage.setItem("user", JSON.stringify(res.data.user));
-      setToken(res.data.token);
-      setUser(res.data.user);
-      setShowLogin(false);
-      setActiveTab(res.data.user.role === "contributor" ? "submit" : "submissions");
-      setLoginForm({ userId: "", password: "" });
+      const formData = new FormData();
+      formData.append("title", title);
+      formData.append("subject", subject);
+      formData.append("description", description);
+      formData.append("file", file);
+
+      await axios.post(`${API_BASE}/api/contents`, formData, {
+        headers: { ...authHeaders, "Content-Type": "multipart/form-data" },
+      });
+      setTitle("");
+      setSubject("");
+      setDescription("");
+      setFile(null);
+      setSuccessMsg("Resource uploaded and auto-sorted with Gemini AI.");
+      fetchStaffContents();
+      fetchPublicContents();
     } catch (err) {
-      setError(err.response?.data?.error || "Invalid User ID or password.");
+      setErrorMsg(err.response?.data?.message || "Upload failed.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleReviewStatus = async (id, status) => {
+    setErrorMsg("");
+    setSuccessMsg("");
+    try {
+      await axios.patch(
+        `${API_BASE}/api/contents/${id}/status`,
+        { status, reviewNotes: reviewNotesMap[id] || "" },
+        { headers: authHeaders }
+      );
+      setSuccessMsg(`Submission marked as ${status}.`);
+      fetchStaffContents();
+      fetchPublicContents();
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || "Could not update status.");
+    }
+  };
+
+  const handleDeleteContent = async (id) => {
+    setErrorMsg("");
+    try {
+      await axios.delete(`${API_BASE}/api/contents/${id}`, {
+        headers: authHeaders,
+      });
+      setSuccessMsg("Submission deleted.");
+      fetchStaffContents();
+      fetchPublicContents();
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || "Could not delete item.");
+    }
+  };
+
+  const handleAiSortAll = async () => {
+    setAiSortingAll(true);
+    setErrorMsg("");
+    setSuccessMsg("");
+    try {
+      await axios.post(
+        `${API_BASE}/api/contents/ai-sort-all`,
+        {},
+        { headers: authHeaders }
+      );
+      setSuccessMsg("Gemini AI re-sorted all resources.");
+      fetchStaffContents();
+      fetchPublicContents();
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || "AI Sort All failed.");
+    } finally {
+      setAiSortingAll(false);
     }
   };
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
-    setError("");
-    setSuccess("");
+    setErrorMsg("");
+    setSuccessMsg("");
     try {
-      const res = await axios.post(`${API_BASE}/auth/users`, newUserForm, authHeaders);
-      setSuccess(`Created ${res.data.role}: ${res.data.name} (${res.data.userId}).`);
-      setNewUserForm({ name: "", userId: "", password: "", role: "contributor" });
+      await axios.post(
+        `${API_BASE}/api/auth/users`,
+        {
+          userId: newUserId.trim(),
+          name: newUserName.trim(),
+          password: newUserPassword,
+          role: newUserRole,
+        },
+        { headers: authHeaders }
+      );
+      setNewUserId("");
+      setNewUserName("");
+      setNewUserPassword("");
+      setSuccessMsg("Staff account created.");
       fetchUsers();
     } catch (err) {
-      setError(err.response?.data?.error || "Failed to create account.");
+      setErrorMsg(err.response?.data?.message || "Could not create account.");
     }
   };
 
   const handleDeleteUser = async (id) => {
-    setError("");
     try {
-      await axios.delete(`${API_BASE}/auth/users/${id}`, authHeaders);
+      await axios.delete(`${API_BASE}/api/auth/users/${id}`, {
+        headers: authHeaders,
+      });
+      setSuccessMsg("Account removed.");
       fetchUsers();
     } catch (err) {
-      setError(err.response?.data?.error || "Failed to remove user.");
+      setErrorMsg(err.response?.data?.message || "Could not delete account.");
     }
   };
 
-  const handleContentSubmit = async (e) => {
-    e.preventDefault();
-    setError("");
-    setSuccess("");
-    setSubmitting(true);
-    try {
-      const formData = new FormData();
-      formData.append("title", contentForm.title);
-      formData.append("subject", contentForm.subject);
-      formData.append("resourceUrl", contentForm.resourceUrl);
-      formData.append("description", contentForm.description);
-      if (selectedFile) formData.append("file", selectedFile);
-
-      const res = await axios.post(`${API_BASE}/contents`, formData, authHeaders);
-      setContentForm({ title: "", subject: "", resourceUrl: "", description: "" });
-      setSelectedFile(null);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      setSuccess(`Uploaded and sorted into "${res.data.aiCategory}" (${res.data.aiLevel}) by Gemini AI.`);
-      fetchItems();
-      setActiveTab("submissions");
-    } catch (err) {
-      setError(err.response?.data?.error || "Failed to submit content.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleAiSortAll = async () => {
-    setError("");
-    setSuccess("");
-    setSortingAll(true);
-    try {
-      const res = await axios.post(`${API_BASE}/contents/ai-sort-all`, {}, authHeaders);
-      setSuccess(res.data.message);
-      fetchItems();
-    } catch (err) {
-      setError(err.response?.data?.error || "AI sorting failed.");
-    } finally {
-      setSortingAll(false);
-    }
-  };
-
-  const handleReviewSubmit = async (e, id) => {
-    e.preventDefault();
-    setError("");
-    setSuccess("");
-    const review = reviewInputs[id] || {};
-    if (!review.comment) return;
-    try {
-      await axios.post(
-        `${API_BASE}/contents/${id}/review`,
-        { comment: review.comment, decision: review.decision || "Under Review" },
-        authHeaders
+  const renderStatusBadge = (status) => {
+    if (status === "Approved") {
+      return (
+        <span className="badge badge-emerald">
+          <CheckCircle2 size={13} /> Approved
+        </span>
       );
-      setReviewInputs((prev) => ({ ...prev, [id]: {} }));
-      setOpenReviewId(null);
-      setSuccess("Review saved.");
-      fetchItems();
-    } catch (err) {
-      setError(err.response?.data?.error || "Failed to submit review.");
     }
-  };
-
-  const handleDeleteContent = async (id) => {
-    setError("");
-    try {
-      await axios.delete(`${API_BASE}/contents/${id}`, authHeaders);
-      fetchItems();
-    } catch (err) {
-      setError(err.response?.data?.error || "Failed to delete submission.");
+    if (status === "Rejected") {
+      return (
+        <span className="badge badge-danger">
+          <XCircle size={13} /> Rejected
+        </span>
+      );
     }
+    return (
+      <span className="badge badge-amber">
+        <Clock size={13} /> Pending
+      </span>
+    );
   };
-
-  // ---------- LOGIN SCREEN ----------
-  if (!token && showLogin) {
-    return (
-      <div className="login-wrap">
-        <div className="login-card">
-          <div className="brand-wrap" style={{ paddingLeft: 0 }}>
-            <span className="brand-icon">
-              <BookOpen size={18} />
-            </span>
-            <span className="brand-name">OpenReview</span>
-          </div>
-          <h2 style={{ fontSize: "1.35rem", marginBottom: "0.25rem" }}>Staff Sign In</h2>
-          <p style={{ color: "var(--text-muted)", fontSize: "0.88rem", marginBottom: "1rem" }}>
-            Enter the permanent User ID and password issued by your Admin.
-          </p>
-          {error && <div className="alert-err" style={{ marginBottom: "0.75rem" }}>{error}</div>}
-          <form className="form-grid" onSubmit={handleLogin}>
-            <input
-              placeholder="User ID"
-              value={loginForm.userId}
-              onChange={(e) => setLoginForm({ ...loginForm, userId: e.target.value })}
-              required
-            />
-            <input
-              type="password"
-              placeholder="Password"
-              value={loginForm.password}
-              onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
-              required
-            />
-            <button type="submit" className="btn btn-full">
-              <LogIn size={16} /> Log In
-            </button>
-            <button
-              type="button"
-              className="btn btn-outline btn-full"
-              onClick={() => {
-                setShowLogin(false);
-                setError("");
-              }}
-            >
-              Back to Public Library
-            </button>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
-  // ---------- PUBLIC DIGITAL LIBRARY (3-PANE LAYOUT) ----------
-  if (!token || !user) {
-    const categories = [
-      "All",
-      ...Array.from(new Set(approvedItems.map((i) => i.aiCategory || i.subject || "General"))),
-    ];
-
-    const filteredApproved = approvedItems.filter((item) => {
-      const cat = item.aiCategory || item.subject || "General";
-      const matchesCat = categoryFilter === "All" || cat === categoryFilter;
-      const matchesLevel =
-        levelFilter === "All Levels" || (item.aiLevel || "Intermediate") === levelFilter;
-      const q = search.toLowerCase();
-      const matchesSearch =
-        item.title.toLowerCase().includes(q) ||
-        cat.toLowerCase().includes(q) ||
-        item.authorName.toLowerCase().includes(q) ||
-        (item.aiTags || []).some((t) => t.toLowerCase().includes(q));
-      return matchesCat && matchesLevel && matchesSearch;
-    });
-
-    const totalDownloads = approvedItems.reduce((sum, i) => sum + (i.downloads || 0), 0);
-    const activeDetail =
-      selectedItem && approvedItems.some((i) => i._id === selectedItem._id)
-        ? selectedItem
-        : filteredApproved[0] || null;
-
-    return (
-      <div className="app-shell">
-        {/* LEFT SIDEBAR */}
-        <aside className="sidebar">
-          <div>
-            <div className="brand-wrap">
-              <span className="brand-icon">
-                <BookOpen size={18} />
-              </span>
-              <span className="brand-name">OpenReview</span>
-            </div>
-            <div className="nav-list">
-              <button
-                className={`nav-item ${categoryFilter === "All" ? "active" : ""}`}
-                onClick={() => setCategoryFilter("All")}
-              >
-                <Library size={18} /> Public Library
-              </button>
-              {categories.slice(1, 6).map((cat) => {
-                const { Icon } = getCategoryStyle(cat);
-                return (
-                  <button
-                    key={cat}
-                    className={`nav-item ${categoryFilter === cat ? "active" : ""}`}
-                    onClick={() => setCategoryFilter(cat)}
-                  >
-                    <Icon size={17} /> {cat}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <button className="btn btn-full" onClick={() => setShowLogin(true)}>
-            <LogIn size={16} /> Staff Login
-          </button>
-        </aside>
-
-        {/* CENTER CONTENT */}
-        <main className="main-area">
-          <div className="topbar">
-            <div className="search-wrap">
-              <Search size={16} />
-              <input
-                placeholder="Search verified study notes, subjects, or authors..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-            <select
-              className="compact-select"
-              value={levelFilter}
-              onChange={(e) => setLevelFilter(e.target.value)}
-            >
-              {LEVELS.map((lvl) => (
-                <option key={lvl} value={lvl}>
-                  {lvl}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* KPI STRIP */}
-          <div className="kpi-grid">
-            <div className="kpi-card">
-              <div className="kpi-icon blue">
-                <BookOpen size={20} />
-              </div>
-              <div>
-                <div className="kpi-label">Approved Resources</div>
-                <div className="kpi-value">{approvedItems.length}</div>
-              </div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-icon purple">
-                <Sparkles size={20} />
-              </div>
-              <div>
-                <div className="kpi-label">AI-Sorted Subjects</div>
-                <div className="kpi-value">{Math.max(categories.length - 1, 0)}</div>
-              </div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-icon green">
-                <Download size={20} />
-              </div>
-              <div>
-                <div className="kpi-label">Total Downloads</div>
-                <div className="kpi-value">{totalDownloads}</div>
-              </div>
-            </div>
-          </div>
-
-          {error && <div className="alert-err">{error}</div>}
-
-          {/* BOOK COVER LIBRARY */}
-          <section className="surface">
-            <div className="section-head">
-              <h2 className="section-title">Browse Peer-Reviewed Library</h2>
-              <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                Click any cover to inspect or download
-              </span>
-            </div>
-
-            <div className="pill-row">
-              {categories.map((cat) => {
-                const { Icon } = getCategoryStyle(cat);
-                return (
-                  <button
-                    key={cat}
-                    className={`cat-pill ${categoryFilter === cat ? "active" : ""}`}
-                    onClick={() => setCategoryFilter(cat)}
-                  >
-                    {cat !== "All" && <Icon size={14} />} {cat}
-                  </button>
-                );
-              })}
-            </div>
-
-            {filteredApproved.length === 0 ? (
-              <p style={{ color: "var(--text-muted)", padding: "1.5rem 0" }}>
-                No approved resources match your filter yet.
-              </p>
-            ) : (
-              <div className="book-grid">
-                {filteredApproved.map((item) => {
-                  const cat = item.aiCategory || item.subject || "General";
-                  const { cls, Icon } = getCategoryStyle(cat);
-                  const ext = getFileExt(item);
-                  const isSelected = activeDetail?._id === item._id;
-                  return (
-                    <div
-                      key={item._id}
-                      className={`book-card ${isSelected ? "selected" : ""}`}
-                      onClick={() => setSelectedItem(item)}
-                    >
-                      <div className={`book-cover ${cls}`}>
-                        <div className="cover-top">
-                          <span className="file-ext-tag">{ext.label}</span>
-                          <Bookmark size={16} />
-                        </div>
-                        <div>
-                          <Icon size={22} style={{ marginBottom: "0.4rem", opacity: 0.9 }} />
-                          <div className="cover-title">{item.title}</div>
-                        </div>
-                        <div className="cover-sub">{item.aiLevel || "Intermediate"}</div>
-                      </div>
-                      <div className="book-meta">
-                        <div className="book-title">{item.title}</div>
-                        <div className="book-author">
-                          <span>{item.authorName}</span>
-                          <span>👍 {item.helpfulCount || 0}</span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </main>
-
-        {/* RIGHT DETAILS PANEL (like Screenshot 1) */}
-        <aside className="right-panel">
-          <h3 className="section-title" style={{ marginBottom: "1rem" }}>
-            Details
-          </h3>
-          {!activeDetail ? (
-            <p style={{ color: "var(--text-muted)", fontSize: "0.9rem" }}>
-              Select a resource cover to view its AI summary, tags, and download link.
-            </p>
-          ) : (
-            (() => {
-              const cat = activeDetail.aiCategory || activeDetail.subject || "General";
-              const { cls, Icon } = getCategoryStyle(cat);
-              const ext = getFileExt(activeDetail);
-              const isUpvoted = upvotedIds.includes(activeDetail._id);
-              const isPdf = activeDetail.fileName?.toLowerCase().endsWith(".pdf");
-              return (
-                <>
-                  <div className={`book-cover large ${cls}`}>
-                    <div className="cover-top">
-                      <span className="file-ext-tag">{ext.label}</span>
-                      <Bookmark size={16} />
-                    </div>
-                    <div>
-                      <Icon size={26} style={{ marginBottom: "0.4rem" }} />
-                      <div className="cover-title">{activeDetail.title}</div>
-                    </div>
-                    <div className="cover-sub">{cat}</div>
-                  </div>
-
-                  <h3 style={{ textAlign: "center", fontSize: "1.05rem" }}>
-                    {activeDetail.title}
-                  </h3>
-                  <p style={{ textAlign: "center", fontSize: "0.84rem", color: "var(--text-muted)" }}>
-                    {activeDetail.authorName}
-                  </p>
-
-                  <div className="detail-stats">
-                    <div>
-                      <div className="detail-stat-label">Level</div>
-                      <div className="detail-stat-val">{activeDetail.aiLevel || "Intermediate"}</div>
-                    </div>
-                    <div>
-                      <div className="detail-stat-label">Downloads</div>
-                      <div className="detail-stat-val">{activeDetail.downloads || 0}</div>
-                    </div>
-                  </div>
-
-                  <p style={{ fontSize: "0.86rem", color: "var(--text-muted)" }}>
-                    {activeDetail.description}
-                  </p>
-
-                  {activeDetail.aiSummary && (
-                    <div className="ai-box">
-                      <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", fontWeight: 700, marginBottom: "0.25rem" }}>
-                        <Sparkles size={14} /> AI Summary
-                      </div>
-                      {activeDetail.aiSummary}
-                    </div>
-                  )}
-
-                  {Array.isArray(activeDetail.aiTags) && activeDetail.aiTags.length > 0 && (
-                    <div className="tag-row">
-                      {activeDetail.aiTags.map((tag, idx) => (
-                        <span className="tag" key={idx}>
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <div style={{ display: "grid", gap: "0.55rem", marginTop: "auto" }}>
-                    {activeDetail.fileUrl && (
-                      <a
-                        className="btn btn-full"
-                        href={`${SERVER_BASE}${activeDetail.fileUrl}`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <Download size={16} /> Download {ext.label}
-                      </a>
-                    )}
-                    {isPdf && activeDetail.fileUrl && (
-                      <button
-                        className="btn btn-outline btn-full"
-                        onClick={() => setPdfPreviewItem(activeDetail)}
-                      >
-                        <Eye size={16} /> Preview PDF
-                      </button>
-                    )}
-                    {activeDetail.resourceUrl && (
-                      <a
-                        className="btn btn-outline btn-full"
-                        href={activeDetail.resourceUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <ExternalLink size={16} /> Open External Link
-                      </a>
-                    )}
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" }}>
-                      <button
-                        className="btn btn-outline"
-                        onClick={() => handleUpvote(activeDetail._id)}
-                        disabled={isUpvoted}
-                      >
-                        <ThumbsUp size={14} /> {activeDetail.helpfulCount || 0}
-                      </button>
-                      <button
-                        className="btn btn-outline"
-                        onClick={() => handleCopyCitation(activeDetail)}
-                      >
-                        {copiedId === activeDetail._id ? <Check size={14} /> : <Copy size={14} />}
-                        {copiedId === activeDetail._id ? "Copied" : "Cite"}
-                      </button>
-                    </div>
-                  </div>
-                </>
-              );
-            })()
-          )}
-        </aside>
-
-        {/* INLINE PDF PREVIEW MODAL */}
-        {pdfPreviewItem && (
-          <div className="modal-backdrop" onClick={() => setPdfPreviewItem(null)}>
-            <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-              <div className="section-head" style={{ marginBottom: 0 }}>
-                <h3 className="section-title">{pdfPreviewItem.title}</h3>
-                <button
-                  className="btn btn-outline"
-                  aria-label="Close preview"
-                  onClick={() => setPdfPreviewItem(null)}
-                >
-                  <X size={16} /> Close
-                </button>
-              </div>
-              <iframe
-                className="pdf-frame"
-                src={`${SERVER_BASE}${pdfPreviewItem.fileUrl}`}
-                title={pdfPreviewItem.title}
-              />
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // ---------- LOGGED-IN EDTECH ROLE DASHBOARD ----------
-  const visibleItems =
-    filter === "All" ? items : items.filter((item) => item.status === filter);
-  const pendingCount = items.filter((i) => i.status === "Pending").length;
-  const approvedCount = items.filter((i) => i.status === "Approved").length;
-  const initials = (user.name || "U")
-    .split(" ")
-    .map((w) => w[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
 
   return (
-    <div className="app-shell">
-      {/* LEFT SIDEBAR */}
-      <aside className="sidebar">
-        <div>
-          <div className="brand-wrap">
-            <span className="brand-icon">
-              <BookOpen size={18} />
+    <div className="page-shell">
+      {/* Top Navigation */}
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              <BookOpen size={20} />
             </span>
-            <span className="brand-name">OpenReview</span>
+            <span>OpenReview</span>
           </div>
-          <div className="nav-list">
-            <button
-              className={`nav-item ${activeTab === "submissions" ? "active" : ""}`}
-              onClick={() => setActiveTab("submissions")}
-            >
-              <LayoutDashboard size={18} /> Submissions
-            </button>
-            {user.role === "contributor" && (
+
+          <div className="nav-actions">
+            {user ? (
+              <>
+                <span className="user-pill">
+                  <ShieldCheck size={15} />
+                  {user.name} · {user.role}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleLogout}
+                >
+                  <LogOut size={15} /> Logout
+                </button>
+              </>
+            ) : (
               <button
-                className={`nav-item ${activeTab === "submit" ? "active" : ""}`}
-                onClick={() => setActiveTab("submit")}
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setShowLoginModal(true)}
               >
-                <UploadCloud size={18} /> Upload Files
-              </button>
-            )}
-            {user.role === "admin" && (
-              <button
-                className={`nav-item ${activeTab === "users" ? "active" : ""}`}
-                onClick={() => setActiveTab("users")}
-              >
-                <Users size={18} /> Accounts
+                <LogIn size={16} /> Staff Login
               </button>
             )}
           </div>
         </div>
+      </header>
 
-        <button className="btn btn-outline btn-full" onClick={handleLogout}>
-          <LogOut size={16} /> Log Out
-        </button>
-      </aside>
-
-      {/* CENTER DASHBOARD */}
-      <main className="main-area">
-        <div className="topbar">
+      {/* Hero Section */}
+      <section className="hero">
+        <div className="hero-inner">
           <div>
-            <h2 style={{ fontSize: "1.15rem" }}>
-              {user.role.charAt(0).toUpperCase() + user.role.slice(1)} Dashboard
-            </h2>
-          </div>
-          {user.role === "admin" && (
-            <button
-              className="btn"
-              onClick={handleAiSortAll}
-              disabled={sortingAll}
-            >
-              <Sparkles size={15} /> {sortingAll ? "Sorting..." : "AI Sort All"}
-            </button>
-          )}
-        </div>
+            <div className="hero-eyebrow">
+              <Sparkles size={14} /> Peer-Reviewed &amp; AI-Organized OER Library
+            </div>
+            <h1>Open Educational Resources, Verified by Reviewers.</h1>
+            <p>
+              Browse approved study notes, slides, and lecture guides categorized
+              by subject and difficulty level, with inline PDF preview and
+              instant citations.
+            </p>
 
-        <div className="kpi-grid">
-          <div className="kpi-card">
-            <div className="kpi-icon blue">
-              <FileText size={20} />
-            </div>
-            <div>
-              <div className="kpi-label">Total Submissions</div>
-              <div className="kpi-value">{items.length}</div>
-            </div>
-          </div>
-          <div className="kpi-card">
-            <div className="kpi-icon purple">
-              <Sparkles size={20} />
-            </div>
-            <div>
-              <div className="kpi-label">Pending Review</div>
-              <div className="kpi-value">{pendingCount}</div>
-            </div>
-          </div>
-          <div className="kpi-card">
-            <div className="kpi-icon green">
-              <CheckCircle2 size={20} />
-            </div>
-            <div>
-              <div className="kpi-label">Approved Live</div>
-              <div className="kpi-value">{approvedCount}</div>
-            </div>
-          </div>
-        </div>
-
-        {error && <div className="alert-err">{error}</div>}
-        {success && <div className="alert-ok">{success}</div>}
-
-        {/* CONTRIBUTOR UPLOAD VIEW (with Dropzone like Screenshot 3) */}
-        {user.role === "contributor" && activeTab === "submit" && (
-          <section className="surface">
-            <h3 className="section-title" style={{ marginBottom: "0.75rem" }}>
-              Upload Educational Resource
-            </h3>
-            <form className="form-grid" onSubmit={handleContentSubmit}>
-              <div
-                className="dropzone"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <UploadCloud size={28} color="#2563EB" style={{ marginBottom: "0.4rem" }} />
-                <div style={{ fontWeight: 600, fontSize: "0.9rem" }}>
-                  {selectedFile ? selectedFile.name : "Click to choose PDF, DOC, DOCX, PPT, or PPTX"}
-                </div>
-                <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
-                  Saved permanently in MongoDB & auto-sorted by Gemini AI (max 10 MB)
-                </div>
+            <div className="search-bar">
+              <div className="search-input-wrap">
+                <Search size={17} />
                 <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pdf,.doc,.docx,.ppt,.pptx"
-                  style={{ display: "none" }}
-                  onChange={(e) => setSelectedFile(e.target.files[0] || null)}
+                  type="text"
+                  className="search-input"
+                  placeholder="Search study notes, subjects, tags, or authors..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  aria-label="Search approved resources"
                 />
-              </div>
-
-              <input
-                placeholder="Resource Title"
-                value={contentForm.title}
-                onChange={(e) => setContentForm({ ...contentForm, title: e.target.value })}
-                required
-              />
-              <input
-                placeholder="Subject (e.g., Computer Science, Physics)"
-                value={contentForm.subject}
-                onChange={(e) => setContentForm({ ...contentForm, subject: e.target.value })}
-                required
-              />
-              <input
-                placeholder="External Link (optional)"
-                value={contentForm.resourceUrl}
-                onChange={(e) => setContentForm({ ...contentForm, resourceUrl: e.target.value })}
-              />
-              <textarea
-                rows="3"
-                placeholder="Short description of what students will learn"
-                value={contentForm.description}
-                onChange={(e) => setContentForm({ ...contentForm, description: e.target.value })}
-                required
-              />
-              <button type="submit" className="btn" disabled={submitting}>
-                <UploadCloud size={16} />
-                {submitting ? "Uploading & Sorting with AI..." : "Submit for Review"}
-              </button>
-            </form>
-          </section>
-        )}
-
-        {/* ADMIN MANAGE ACCOUNTS VIEW */}
-        {user.role === "admin" && activeTab === "users" && (
-          <section className="surface">
-            <h3 className="section-title">Create Permanent Account</h3>
-            <form className="form-grid" onSubmit={handleCreateUser} style={{ marginBottom: "1.5rem" }}>
-              <input
-                placeholder="Full Name"
-                value={newUserForm.name}
-                onChange={(e) => setNewUserForm({ ...newUserForm, name: e.target.value })}
-                required
-              />
-              <input
-                placeholder="Permanent User ID (e.g., contrib01)"
-                value={newUserForm.userId}
-                onChange={(e) => setNewUserForm({ ...newUserForm, userId: e.target.value })}
-                required
-              />
-              <input
-                type="text"
-                placeholder="Permanent Password"
-                value={newUserForm.password}
-                onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
-                required
-              />
-              <select
-                value={newUserForm.role}
-                onChange={(e) => setNewUserForm({ ...newUserForm, role: e.target.value })}
-              >
-                <option value="contributor">Contributor</option>
-                <option value="reviewer">Reviewer</option>
-              </select>
-              <button type="submit" className="btn">Create Permanent Account</button>
-            </form>
-
-            <h3 className="section-title" style={{ marginBottom: "0.5rem" }}>
-              Registered Accounts ({users.length})
-            </h3>
-            {users.map((u) => (
-              <div className="file-row" key={u._id}>
-                <div>
-                  <strong>{u.name}</strong> · <code>{u.userId}</code>{" "}
-                  <span className="tag">{u.role}</span>
-                </div>
-                {u.role !== "admin" && (
-                  <button className="btn btn-danger" onClick={() => handleDeleteUser(u._id)}>
-                    <Trash2 size={14} /> Remove
+                {searchQuery && (
+                  <button
+                    type="button"
+                    className="clear-search-btn"
+                    aria-label="Clear search"
+                    onClick={() => setSearchQuery("")}
+                  >
+                    <X size={15} />
                   </button>
                 )}
               </div>
-            ))}
+
+              <select
+                className="level-select"
+                value={selectedLevel}
+                onChange={(e) => setSelectedLevel(e.target.value)}
+                aria-label="Filter by difficulty level"
+              >
+                <option value="All">All Levels</option>
+                <option value="Beginner">Beginner</option>
+                <option value="Intermediate">Intermediate</option>
+                <option value="Advanced">Advanced</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="hero-stats">
+            <div className="stat-card">
+              <div className="stat-card-top">
+                <span className="stat-icon indigo" aria-hidden="true">
+                  <BookOpen size={18} />
+                </span>
+              </div>
+              <div className="stat-value">{publicItems.length}</div>
+              <div className="stat-label">Approved Resources</div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-card-top">
+                <span className="stat-icon amber" aria-hidden="true">
+                  <Sparkles size={18} />
+                </span>
+              </div>
+              <div className="stat-value">{Math.max(0, categories.length - 1)}</div>
+              <div className="stat-label">AI-Sorted Subjects</div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-card-top">
+                <span className="stat-icon emerald" aria-hidden="true">
+                  <Download size={18} />
+                </span>
+              </div>
+              <div className="stat-value">{totalDownloads}</div>
+              <div className="stat-label">Total Downloads</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Main Content */}
+      <main className="main-content">
+        {errorMsg && (
+          <div className="alert alert-error" role="alert">
+            <span>{errorMsg}</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={fetchPublicContents}
+            >
+              <RefreshCw size={14} /> Retry
+            </button>
+          </div>
+        )}
+
+        {successMsg && (
+          <div className="alert alert-success" role="status">
+            <span>{successMsg}</span>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Dismiss notification"
+              onClick={() => setSuccessMsg("")}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
+
+        {/* Staff Workspace Tabs (only shown when logged in) */}
+        {user && (
+          <div
+            className="workspace-tabs"
+            role="tablist"
+            aria-label="Workspace sections"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "library"}
+              className="workspace-tab"
+              onClick={() => setActiveTab("library")}
+            >
+              <FolderOpen size={16} /> Public Library
+            </button>
+
+            {(user.role === "contributor" || user.role === "admin") && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "upload"}
+                className="workspace-tab"
+                onClick={() => setActiveTab("upload")}
+              >
+                <Upload size={16} /> Submit Resource
+              </button>
+            )}
+
+            {(user.role === "reviewer" ||
+              user.role === "admin" ||
+              user.role === "contributor") && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "queue"}
+                className="workspace-tab"
+                onClick={() => setActiveTab("queue")}
+              >
+                <ShieldCheck size={16} />
+                {user.role === "contributor" ? "My Submissions" : "Review Queue"}
+              </button>
+            )}
+
+            {user.role === "admin" && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "users"}
+                className="workspace-tab"
+                onClick={() => setActiveTab("users")}
+              >
+                <Users size={16} /> Staff Accounts
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* TAB 1: Public Library Showcase */}
+        {activeTab === "library" && (
+          <section role="tabpanel" aria-label="Peer-reviewed resource library">
+            <div
+              className="category-tablist"
+              role="tablist"
+              aria-label="Filter resources by subject category"
+            >
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedCategory === cat}
+                  className="category-tab"
+                  onClick={() => setSelectedCategory(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            {loading ? (
+              <div className="empty-state">Loading peer-reviewed resources...</div>
+            ) : filteredPublic.length === 0 ? (
+              <div className="empty-state">
+                No approved resources match your current filter.
+              </div>
+            ) : (
+              <div className="showcase-grid">
+                {filteredPublic.map((item) => (
+                  <article key={item._id} className="resource-card">
+                    <div className="card-head">
+                      <span className="file-icon-box" aria-hidden="true">
+                        <FileText size={20} />
+                      </span>
+                      <div className="card-badges">
+                        <span className="badge badge-indigo">
+                          {item.aiCategory || item.subject || "General"}
+                        </span>
+                        {item.aiLevel && (
+                          <span className="badge badge-emerald">
+                            {item.aiLevel}
+                          </span>
+                        )}
+                        <span className="badge badge-gray">
+                          {getFileExt(item)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <h2 className="resource-title">{item.title}</h2>
+                    <p className="resource-desc">
+                      {item.description || item.aiSummary || "Peer-reviewed study material."}
+                    </p>
+
+                    <div className="resource-meta">
+                      <span>By {getAuthorName(item)}</span>
+                      <span>{item.downloads || 0} downloads</span>
+                    </div>
+
+                    <details className="card-accordion">
+                      <summary>
+                        <span>AI Summary &amp; Tags</span>
+                        <ChevronDown size={15} />
+                      </summary>
+                      <div className="accordion-body">
+                        <p style={{ margin: 0 }}>
+                          {item.aiSummary || item.description || "No AI summary generated yet."}
+                        </p>
+                        {Array.isArray(item.aiTags) && item.aiTags.length > 0 && (
+                          <div className="tag-row">
+                            {item.aiTags.map((tag) => (
+                              <span key={tag} className="tag-chip">
+                                #{tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </details>
+
+                    <div className="card-actions">
+                      {isPdf(item) && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => setPreviewItem(item)}
+                        >
+                          <Eye size={14} /> Preview
+                        </button>
+                      )}
+
+                      <a
+                        className="btn btn-secondary btn-sm"
+                        href={`${API_BASE}/api/contents/${item._id}/file`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <Download size={14} /> Download
+                      </a>
+
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => handleHelpful(item._id)}
+                      >
+                        <ThumbsUp size={14} /> {item.helpfulCount || 0}
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => handleCopyCitation(item)}
+                      >
+                        {copiedId === item._id ? (
+                          <>
+                            <Check size={14} /> Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={14} /> Cite
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
           </section>
         )}
 
-        {/* RECENT FILES / SUBMISSIONS TABLE */}
-        {activeTab === "submissions" && (
-          <section className="surface">
-            <div className="section-head">
-              <h3 className="section-title">Recent Files & Submissions</h3>
-              <div className="pill-row" style={{ marginBottom: 0 }}>
-                {STATUSES.map((st) => (
-                  <button
-                    key={st}
-                    className={`cat-pill ${filter === st ? "active" : ""}`}
-                    onClick={() => setFilter(st)}
-                  >
-                    {st}
-                  </button>
-                ))}
-              </div>
+        {/* TAB 2: Contributor Upload */}
+        {activeTab === "upload" && user && (
+          <section className="panel" role="tabpanel" aria-label="Submit a new resource">
+            <div className="panel-header">
+              <h2>Submit Educational Resource</h2>
+              <span className="badge badge-indigo">
+                <Sparkles size={13} /> Auto-sorted by Gemini AI
+              </span>
             </div>
 
-            {visibleItems.length === 0 ? (
-              <p style={{ color: "var(--text-muted)", padding: "1rem 0" }}>No submissions found.</p>
-            ) : (
-              visibleItems.map((item) => {
-                const ext = getFileExt(item);
-                const currentReview = reviewInputs[item._id] || {};
-                const isReviewOpen = openReviewId === item._id;
-                return (
-                  <div className="file-row" key={item._id}>
-                    <div className="file-row-left">
-                      <div className={`file-type-icon ${ext.cls}`}>{ext.label}</div>
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: "0.92rem" }}>{item.title}</div>
-                        <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
-                          {item.authorName} · {item.aiCategory || item.subject} ·{" "}
-                          {item.aiLevel || "Intermediate"}
-                        </div>
-                      </div>
-                    </div>
+            <form onSubmit={handleUpload} className="form-grid">
+              <div className="form-field">
+                <label htmlFor="res-title">Resource Title</label>
+                <input
+                  id="res-title"
+                  className="input"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g., Introduction to Thermodynamics"
+                />
+              </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
-                      <span className={`status-badge ${item.status}`}>{item.status}</span>
-                      {item.fileUrl && (
-                        <a
-                          className="btn btn-outline"
-                          href={`${SERVER_BASE}${item.fileUrl}`}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          <Download size={14} /> File
-                        </a>
-                      )}
-                      {user.role === "reviewer" && (
-                        <button
-                          className="btn"
-                          onClick={() => setOpenReviewId(isReviewOpen ? null : item._id)}
-                        >
-                          {isReviewOpen ? "Cancel" : "Review"}
-                        </button>
-                      )}
-                      {user.role === "admin" && (
-                        <button
-                          className="btn btn-danger"
-                          onClick={() => handleDeleteContent(item._id)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </div>
+              <div className="form-field">
+                <label htmlFor="res-subject">Subject</label>
+                <input
+                  id="res-subject"
+                  className="input"
+                  required
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="e.g., Physics, Computer Science"
+                />
+              </div>
 
-                    {item.reviews.length > 0 && (
-                      <div className="review-chip">
-                        <strong>Latest Review ({item.reviews[item.reviews.length - 1].reviewerName}):</strong>{" "}
-                        {item.reviews[item.reviews.length - 1].comment}
-                      </div>
-                    )}
+              <div className="form-field full">
+                <label htmlFor="res-desc">Description</label>
+                <textarea
+                  id="res-desc"
+                  className="textarea"
+                  rows={3}
+                  required
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Brief overview of topics covered in this resource..."
+                />
+              </div>
 
-                    {user.role === "reviewer" && isReviewOpen && (
-                      <form
-                        className="form-grid"
-                        style={{ width: "100%" }}
-                        onSubmit={(e) => handleReviewSubmit(e, item._id)}
-                      >
-                        <select
-                          value={currentReview.decision || "Under Review"}
-                          onChange={(e) =>
-                            setReviewInputs({
-                              ...reviewInputs,
-                              [item._id]: { ...currentReview, decision: e.target.value },
-                            })
-                          }
-                        >
-                          <option value="Under Review">Under Review</option>
-                          <option value="Approved">Approved</option>
-                          <option value="Revision Requested">Revision Requested</option>
-                        </select>
-                        <input
-                          placeholder="Write your review feedback..."
-                          value={currentReview.comment || ""}
-                          onChange={(e) =>
-                            setReviewInputs({
-                              ...reviewInputs,
-                              [item._id]: { ...currentReview, comment: e.target.value },
-                            })
-                          }
-                          required
-                        />
-                        <button type="submit" className="btn">Save Review</button>
-                      </form>
-                    )}
-                  </div>
-                );
-              })
-            )}
+              <div className="form-field full">
+                <label htmlFor="res-file">
+                  Upload File (PDF, DOC, DOCX, PPT, PPTX — max 10 MB)
+                </label>
+                <div className="upload-dropzone">
+                  <input
+                    id="res-file"
+                    type="file"
+                    accept=".pdf,.doc,.docx,.ppt,.pptx"
+                    onChange={(e) => setFile(e.target.files?.[0] || null)}
+                  />
+                </div>
+              </div>
+
+              <div className="form-field full">
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={uploading}
+                >
+                  <Upload size={16} />
+                  {uploading ? "Uploading & AI-Sorting..." : "Submit for Peer Review"}
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+
+        {/* TAB 3: Review Queue / My Submissions Table */}
+        {activeTab === "queue" && user && (
+          <section className="panel" role="tabpanel" aria-label="Submission review table">
+            <div className="panel-header">
+              <h2>
+                {user.role === "contributor"
+                  ? "My Submissions"
+                  : "Peer Review Queue"}
+              </h2>
+              {user.role === "admin" && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleAiSortAll}
+                  disabled={aiSortingAll}
+                >
+                  <Sparkles size={14} />
+                  {aiSortingAll ? "AI Sorting..." : "AI Sort All"}
+                </button>
+              )}
+            </div>
+
+            <div className="table-wrap">
+              <table className="showcase-table">
+                <thead>
+                  <tr>
+                    <th>Resource</th>
+                    <th>AI Category &amp; Level</th>
+                    <th>Status</th>
+                    <th>Reviewer Feedback</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {staffItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} style={{ textAlign: "center", padding: "2rem" }}>
+                        No submissions found yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    staffItems.map((item) => (
+                      <tr key={item._id}>
+                        <td>
+                          <strong>{item.title}</strong>
+                          <div style={{ fontSize: "0.8rem", color: "#4B5563" }}>
+                            {getAuthorName(item)} · {getFileExt(item)}
+                          </div>
+                        </td>
+                        <td>
+                          <div>{item.aiCategory || item.subject || "—"}</div>
+                          <div style={{ fontSize: "0.8rem", color: "#4B5563" }}>
+                            {item.aiLevel || "Unassigned"}
+                          </div>
+                        </td>
+                        <td>{renderStatusBadge(item.status)}</td>
+                        <td>
+                          {user.role === "reviewer" || user.role === "admin" ? (
+                            <input
+                              type="text"
+                              className="input"
+                              placeholder="Optional review note..."
+                              value={
+                                reviewNotesMap[item._id] ?? item.reviewNotes ?? ""
+                              }
+                              onChange={(e) =>
+                                setReviewNotesMap((prev) => ({
+                                  ...prev,
+                                  [item._id]: e.target.value,
+                                }))
+                              }
+                              aria-label={`Review notes for ${item.title}`}
+                            />
+                          ) : (
+                            item.reviewNotes || "—"
+                          )}
+                        </td>
+                        <td>
+                          <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                            <a
+                              className="btn btn-secondary btn-sm"
+                              href={`${API_BASE}/api/contents/${item._id}/file`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <Download size={13} /> File
+                            </a>
+                            {(user.role === "reviewer" || user.role === "admin") && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-emerald btn-sm"
+                                  onClick={() => handleReviewStatus(item._id, "Approved")}
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-danger btn-sm"
+                                  onClick={() => handleReviewStatus(item._id, "Rejected")}
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                            {user.role === "admin" && (
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                aria-label={`Delete ${item.title}`}
+                                onClick={() => handleDeleteContent(item._id)}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* TAB 4: Admin User Management */}
+        {activeTab === "users" && user?.role === "admin" && (
+          <section className="panel" role="tabpanel" aria-label="Manage staff accounts">
+            <div className="panel-header">
+              <h2>Create Permanent Staff Account</h2>
+            </div>
+
+            <form
+              onSubmit={handleCreateUser}
+              className="form-grid"
+              style={{ marginBottom: "1.75rem" }}
+            >
+              <div className="form-field">
+                <label htmlFor="new-uid">User ID</label>
+                <input
+                  id="new-uid"
+                  className="input"
+                  required
+                  value={newUserId}
+                  onChange={(e) => setNewUserId(e.target.value)}
+                  placeholder="e.g., rev01"
+                />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="new-name">Full Name</label>
+                <input
+                  id="new-name"
+                  className="input"
+                  required
+                  value={newUserName}
+                  onChange={(e) => setNewUserName(e.target.value)}
+                  placeholder="e.g., Dr. Anita Sharma"
+                />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="new-pass">Password</label>
+                <input
+                  id="new-pass"
+                  type="password"
+                  className="input"
+                  required
+                  value={newUserPassword}
+                  onChange={(e) => setNewUserPassword(e.target.value)}
+                />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="new-role">Role</label>
+                <select
+                  id="new-role"
+                  className="select"
+                  value={newUserRole}
+                  onChange={(e) => setNewUserRole(e.target.value)}
+                >
+                  <option value="contributor">Contributor</option>
+                  <option value="reviewer">Reviewer</option>
+                </select>
+              </div>
+
+              <div className="form-field full">
+                <button type="submit" className="btn btn-primary">
+                  <Users size={16} /> Create Account
+                </button>
+              </div>
+            </form>
+
+            <div className="table-wrap">
+              <table className="showcase-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>User ID</th>
+                    <th>Role</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {usersList.map((u) => (
+                    <tr key={u._id}>
+                      <td>{u.name}</td>
+                      <td>{u.userId}</td>
+                      <td>
+                        <span className="badge badge-indigo">{u.role}</span>
+                      </td>
+                      <td>
+                        {u.role !== "admin" ? (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => handleDeleteUser(u._id)}
+                          >
+                            Remove
+                          </button>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
         )}
       </main>
 
-      {/* RIGHT PROFILE PANEL (like Screenshot 2) */}
-      <aside className="right-panel">
-        <h3 className="section-title" style={{ marginBottom: "0.75rem" }}>
-          Profile
-        </h3>
-        <div className="profile-avatar">{initials}</div>
-        <h3 style={{ textAlign: "center", fontSize: "1.05rem" }}>{user.name}</h3>
-        <p style={{ textAlign: "center", fontSize: "0.82rem", color: "var(--text-muted)" }}>
-          {user.role.toUpperCase()} · {user.userId}
-        </p>
+      {/* Staff Login Modal */}
+      {showLoginModal && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="login-title">
+          <div className="modal-card">
+            <div className="modal-head">
+              <h3 id="login-title">Staff Login</h3>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close login modal"
+                onClick={() => setShowLoginModal(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
 
-        <div className="detail-stats">
-          <div>
-            <div className="detail-stat-label">Approved</div>
-            <div className="detail-stat-val">{approvedCount}</div>
-          </div>
-          <div>
-            <div className="detail-stat-label">Pending</div>
-            <div className="detail-stat-val">{pendingCount}</div>
+            {loginError && (
+              <div className="alert alert-error" role="alert">
+                {loginError}
+              </div>
+            )}
+
+            <form onSubmit={handleLogin} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+              <div className="form-field">
+                <label htmlFor="login-uid">User ID</label>
+                <input
+                  id="login-uid"
+                  className="input"
+                  required
+                  value={loginUserId}
+                  onChange={(e) => setLoginUserId(e.target.value)}
+                  placeholder="admin01"
+                />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="login-pass">Password</label>
+                <input
+                  id="login-pass"
+                  type="password"
+                  className="input"
+                  required
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                />
+              </div>
+
+              <button type="submit" className="btn btn-primary">
+                <LogIn size={16} /> Sign In
+              </button>
+            </form>
           </div>
         </div>
+      )}
 
-        <div className="ai-box">
-          <div style={{ fontWeight: 700, marginBottom: "0.25rem" }}>Workflow Tip</div>
-          {user.role === "admin" && "Use Accounts to issue permanent Contributor & Reviewer logins, or click AI Sort All."}
-          {user.role === "contributor" && "Upload PDF, DOCX, or PPTX files—Gemini AI automatically sorts and summarizes them."}
-          {user.role === "reviewer" && "Open each file, verify its educational quality, and mark it Approved to publish."}
+      {/* Inline PDF Preview Modal */}
+      {previewItem && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="pdf-title">
+          <div className="modal-card modal-wide">
+            <div className="modal-head">
+              <h3 id="pdf-title">{previewItem.title}</h3>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close PDF preview"
+                onClick={() => setPreviewItem(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <iframe
+              className="pdf-frame"
+              title={`Preview of ${previewItem.title}`}
+              src={`${API_BASE}/api/contents/${previewItem._id}/file?inline=true`}
+            />
+          </div>
         </div>
-      </aside>
+      )}
     </div>
   );
 }
