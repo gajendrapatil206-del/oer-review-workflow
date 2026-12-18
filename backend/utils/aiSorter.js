@@ -13,10 +13,10 @@ const CATEGORIES = [
   "General",
 ];
 
-async function extractText(filePath) {
-  if (!filePath) return "";
+async function extractText(fileInput) {
+  if (!fileInput) return "";
   try {
-    const result = await officeParser.parseOffice(filePath);
+    const result = await officeParser.parseOffice(fileInput);
     if (typeof result === "string") return result;
     if (result && typeof result.toText === "function") return result.toText();
     if (result && typeof result.to === "function") {
@@ -30,7 +30,7 @@ async function extractText(filePath) {
   }
 }
 
-async function classifyContent({ title, subject, description, filePath }) {
+async function classifyContent({ title, subject, description, fileBuffer }) {
   const fallback = {
     aiCategory: subject || "General",
     aiLevel: "Intermediate",
@@ -44,7 +44,7 @@ async function classifyContent({ title, subject, description, filePath }) {
   }
 
   try {
-    const rawText = await extractText(filePath);
+    const rawText = await extractText(fileBuffer);
     const snippet = rawText.replace(/\s+/g, " ").trim().slice(0, 4000);
 
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });

@@ -20,6 +20,8 @@ const contentSchema = new mongoose.Schema(
     resourceUrl: { type: String },
     fileUrl: { type: String },
     fileName: { type: String },
+    fileMimeType: { type: String },
+    fileData: { type: Buffer, select: false },
         aiCategory: { type: String, default: "General" },
     aiLevel: {
       type: String,

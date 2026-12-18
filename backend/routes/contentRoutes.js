@@ -1,29 +1,17 @@
 const express = require("express");
 const multer = require("multer");
 const path = require("path");
-const fs = require("fs");
 const router = express.Router();
 const Content = require("../models/content");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { classifyContent } = require("../utils/aiSorter");
 
-// Ensure uploads folder exists automatically
-const uploadDir = path.join(__dirname, "..", "uploads");
-fs.mkdirSync(uploadDir, { recursive: true });
-
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadDir),
-  filename: (req, file, cb) => {
-    const uniqueName = `${Date.now()}-${file.originalname.replace(/\s+/g, "_")}`;
-    cb(null, uniqueName);
-  },
-});
-
 const ALLOWED_EXTS = [".pdf", ".doc", ".docx", ".ppt", ".pptx"];
 
+// Keep file in memory so we can save it directly into MongoDB (10 MB max)
 const upload = multer({
-  storage,
-  limits: { fileSize: 15 * 1024 * 1024 }, // 15 MB max
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
     if (ALLOWED_EXTS.includes(ext)) {
@@ -34,11 +22,29 @@ const upload = multer({
   },
 });
 
-// PUBLIC: Anyone visiting the website can view Approved content (no login needed)
+// PUBLIC: Anyone visiting the website can view Approved content
 router.get("/approved", async (req, res) => {
   try {
     const items = await Content.find({ status: "Approved" }).sort({ updatedAt: -1 });
     res.json(items);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUBLIC: Serve permanently stored file from MongoDB
+router.get("/:id/file", async (req, res) => {
+  try {
+    const item = await Content.findById(req.params.id).select("+fileData");
+    if (!item || !item.fileData) {
+      return res.status(404).json({ error: "File not found." });
+    }
+    res.set("Content-Type", item.fileMimeType || "application/octet-stream");
+    res.set(
+      "Content-Disposition",
+      `inline; filename="${(item.fileName || "resource").replace(/"/g, "")}"`
+    );
+    res.send(item.fileData);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -66,7 +72,7 @@ router.post("/", requireAuth, requireRole("contributor"), (req, res) => {
         title,
         subject,
         description,
-        filePath: req.file ? req.file.path : null,
+        fileBuffer: req.file ? req.file.buffer : null,
       });
 
       const newItem = new Content({
@@ -74,16 +80,24 @@ router.post("/", requireAuth, requireRole("contributor"), (req, res) => {
         subject,
         description,
         resourceUrl,
-        fileUrl: req.file ? `/uploads/${req.file.filename}` : "",
         fileName: req.file ? req.file.originalname : "",
+        fileMimeType: req.file ? req.file.mimetype : "",
+        fileData: req.file ? req.file.buffer : undefined,
         authorName: req.user.name,
         aiCategory: aiResult.aiCategory,
         aiLevel: aiResult.aiLevel,
         aiTags: aiResult.aiTags,
         aiSummary: aiResult.aiSummary,
       });
+
+      if (req.file) {
+        newItem.fileUrl = `/api/contents/${newItem._id}/file`;
+      }
+
       const saved = await newItem.save();
-      res.status(201).json(saved);
+      const responseObj = saved.toObject();
+      delete responseObj.fileData;
+      res.status(201).json(responseObj);
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
@@ -93,16 +107,13 @@ router.post("/", requireAuth, requireRole("contributor"), (req, res) => {
 // Admin-only: Re-sort all existing submissions using Gemini AI
 router.post("/ai-sort-all", requireAuth, requireRole("admin"), async (req, res) => {
   try {
-    const allItems = await Content.find();
+    const allItems = await Content.find().select("+fileData");
     for (const item of allItems) {
-      const localPath = item.fileUrl
-        ? path.join(__dirname, "..", item.fileUrl)
-        : null;
       const aiResult = await classifyContent({
         title: item.title,
         subject: item.subject,
         description: item.description,
-        filePath: localPath,
+        fileBuffer: item.fileData || null,
       });
       item.aiCategory = aiResult.aiCategory;
       item.aiLevel = aiResult.aiLevel;
