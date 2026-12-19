@@ -12,6 +12,7 @@ app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 const contentRoutes = require("./routes/contentRoutes");
 app.use("/api/contents", contentRoutes);
+app.use("/api/access-requests", require("./routes/accessRequestRoutes"));
 const authRoutes = require("./routes/authRoutes");
 app.use("/api/auth", authRoutes);
 

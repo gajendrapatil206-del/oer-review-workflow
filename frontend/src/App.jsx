@@ -12,6 +12,8 @@ import {
   Upload,
   ShieldCheck,
   Users,
+  UserPlus,
+  Mail,
   LogIn,
   LogOut,
   X,
@@ -73,6 +75,7 @@ export default function App() {
   const [publicItems, setPublicItems] = useState([]);
   const [staffItems, setStaffItems] = useState([]);
   const [usersList, setUsersList] = useState([]);
+  const [accessRequests, setAccessRequests] = useState([]);
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -87,11 +90,21 @@ export default function App() {
   const [copiedId, setCopiedId] = useState("");
   const [previewItem, setPreviewItem] = useState(null);
   const [showLoginModal, setShowLoginModal] = useState(false);
+  const [showRequestModal, setShowRequestModal] = useState(false);
 
   // Login form
   const [loginUserId, setLoginUserId] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
+
+  // Public Access Request form
+  const [reqName, setReqName] = useState("");
+  const [reqEmail, setReqEmail] = useState("");
+  const [reqRole, setReqRole] = useState("contributor");
+  const [reqDepartment, setReqDepartment] = useState("");
+  const [reqReason, setReqReason] = useState("");
+  const [reqSubmitting, setReqSubmitting] = useState(false);
+  const [reqError, setReqError] = useState("");
 
   // Upload form
   const [title, setTitle] = useState("");
@@ -108,11 +121,18 @@ export default function App() {
   const [newUserName, setNewUserName] = useState("");
   const [newUserPassword, setNewUserPassword] = useState("");
   const [newUserRole, setNewUserRole] = useState("contributor");
+  const [activeRequest, setActiveRequest] = useState(null);
+  const [createdCreds, setCreatedCreds] = useState(null);
   const [aiSortingAll, setAiSortingAll] = useState(false);
 
   const authHeaders = useMemo(
     () => (token ? { Authorization: `Bearer ${token}` } : {}),
     [token]
+  );
+
+  const pendingRequestCount = useMemo(
+    () => accessRequests.filter((r) => r.status === "Pending").length,
+    [accessRequests]
   );
 
   const fetchPublicContents = async () => {
@@ -138,7 +158,7 @@ export default function App() {
       });
       setStaffItems(Array.isArray(res.data) ? res.data : []);
     } catch {
-      // handled silently if unauthenticated
+      // ignore
     }
   };
 
@@ -154,6 +174,18 @@ export default function App() {
     }
   };
 
+  const fetchAccessRequests = async () => {
+    if (!token || user?.role !== "admin") return;
+    try {
+      const res = await axios.get(`${API_BASE}/api/access-requests`, {
+        headers: authHeaders,
+      });
+      setAccessRequests(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     fetchPublicContents();
   }, []);
@@ -161,10 +193,14 @@ export default function App() {
   useEffect(() => {
     if (token && user) {
       fetchStaffContents();
-      if (user.role === "admin") fetchUsers();
+      if (user.role === "admin") {
+        fetchUsers();
+        fetchAccessRequests();
+      }
     } else {
       setStaffItems([]);
       setUsersList([]);
+      setAccessRequests([]);
       setActiveTab("library");
     }
   }, [token, user]);
@@ -230,8 +266,76 @@ export default function App() {
     localStorage.removeItem("user");
     setToken("");
     setUser(null);
+    setCreatedCreds(null);
+    setActiveRequest(null);
     setActiveTab("library");
     setSuccessMsg("Signed out.");
+  };
+
+  const handleAccessRequestSubmit = async (e) => {
+    e.preventDefault();
+    setReqError("");
+    setReqSubmitting(true);
+    try {
+      await axios.post(`${API_BASE}/api/access-requests`, {
+        name: reqName.trim(),
+        email: reqEmail.trim(),
+        requestedRole: reqRole,
+        department: reqDepartment.trim(),
+        reason: reqReason.trim(),
+      });
+      setShowRequestModal(false);
+      setReqName("");
+      setReqEmail("");
+      setReqRole("contributor");
+      setReqDepartment("");
+      setReqReason("");
+      setSuccessMsg(
+        "Access request submitted! The Admin will review it and email your User ID and password."
+      );
+    } catch (err) {
+      setReqError(getErrMsg(err, "Could not submit request. Please try again."));
+    } finally {
+      setReqSubmitting(false);
+    }
+  };
+
+  const handleUseRequestInForm = (reqItem) => {
+    const cleanFirst = (reqItem.name || "user")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "")
+      .slice(0, 8);
+    const prefix = reqItem.requestedRole === "reviewer" ? "rev_" : "con_";
+    setNewUserId(`${prefix}${cleanFirst}`);
+    setNewUserName(reqItem.name);
+    setNewUserRole(reqItem.requestedRole);
+    setNewUserPassword("");
+    setActiveRequest(reqItem);
+    setCreatedCreds(null);
+  };
+
+  const handleUpdateRequestStatus = async (id, status) => {
+    try {
+      await axios.patch(
+        `${API_BASE}/api/access-requests/${id}`,
+        { status },
+        { headers: authHeaders }
+      );
+      fetchAccessRequests();
+    } catch (err) {
+      setErrorMsg(getErrMsg(err, "Could not update request."));
+    }
+  };
+
+  const handleDeleteRequest = async (id) => {
+    try {
+      await axios.delete(`${API_BASE}/api/access-requests/${id}`, {
+        headers: authHeaders,
+      });
+      fetchAccessRequests();
+    } catch (err) {
+      setErrorMsg(getErrMsg(err, "Could not delete request."));
+    }
   };
 
   const handleHelpful = async (id) => {
@@ -360,17 +464,33 @@ export default function App() {
     e.preventDefault();
     setErrorMsg("");
     setSuccessMsg("");
+    const payload = {
+      userId: newUserId.trim(),
+      name: newUserName.trim(),
+      password: newUserPassword,
+      role: newUserRole,
+    };
     try {
-      await axios.post(
-        `${API_BASE}/api/auth/users`,
-        {
-          userId: newUserId.trim(),
-          name: newUserName.trim(),
-          password: newUserPassword,
-          role: newUserRole,
-        },
-        { headers: authHeaders }
-      );
+      await axios.post(`${API_BASE}/api/auth/users`, payload, {
+        headers: authHeaders,
+      });
+
+      if (activeRequest?._id) {
+        await axios.patch(
+          `${API_BASE}/api/access-requests/${activeRequest._id}`,
+          { status: "Approved" },
+          { headers: authHeaders }
+        );
+        setCreatedCreds({
+          ...payload,
+          email: activeRequest.email,
+        });
+        setActiveRequest(null);
+        fetchAccessRequests();
+      } else {
+        setCreatedCreds({ ...payload, email: "" });
+      }
+
       setNewUserId("");
       setNewUserName("");
       setNewUserPassword("");
@@ -401,7 +521,11 @@ export default function App() {
         </span>
       );
     }
-    if (status === "Revision Requested" || status === "Rejected") {
+    if (
+      status === "Revision Requested" ||
+      status === "Rejected" ||
+      status === "Dismissed"
+    ) {
       return (
         <span className="badge badge-danger">
           <XCircle size={13} /> {status}
@@ -410,7 +534,7 @@ export default function App() {
     }
     return (
       <span className="badge badge-amber">
-        <Clock size={13} /> Pending
+        <Clock size={13} /> {status || "Pending"}
       </span>
     );
   };
@@ -443,13 +567,22 @@ export default function App() {
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setShowLoginModal(true)}
-              >
-                <LogIn size={16} /> Staff Login
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowRequestModal(true)}
+                >
+                  <UserPlus size={16} /> Request Access
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setShowLoginModal(true)}
+                >
+                  <LogIn size={16} /> Staff Login
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -569,7 +702,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Staff Workspace Tabs (only shown when logged in) */}
+        {/* Staff Workspace Tabs */}
         {user && (
           <div
             className="workspace-tabs"
@@ -622,6 +755,9 @@ export default function App() {
                 onClick={() => setActiveTab("users")}
               >
                 <Users size={16} /> Staff Accounts
+                {pendingRequestCount > 0 && (
+                  <span className="badge badge-amber">{pendingRequestCount}</span>
+                )}
               </button>
             )}
           </div>
@@ -949,7 +1085,9 @@ export default function App() {
                                   <button
                                     type="button"
                                     className="btn btn-danger btn-sm"
-                                    onClick={() => handleReviewStatus(item._id, "Revision Requested")}
+                                    onClick={() =>
+                                      handleReviewStatus(item._id, "Revision Requested")
+                                    }
                                   >
                                     Revision Requested
                                   </button>
@@ -977,111 +1115,238 @@ export default function App() {
           </section>
         )}
 
-        {/* TAB 4: Admin User Management */}
+        {/* TAB 4: Admin User Management & Access Requests */}
         {activeTab === "users" && user?.role === "admin" && (
-          <section className="panel" role="tabpanel" aria-label="Manage staff accounts">
-            <div className="panel-header">
-              <h2>Create Permanent Staff Account</h2>
-            </div>
-
-            <form
-              onSubmit={handleCreateUser}
-              className="form-grid"
-              style={{ marginBottom: "1.75rem" }}
-            >
-              <div className="form-field">
-                <label htmlFor="new-uid">User ID</label>
-                <input
-                  id="new-uid"
-                  className="input"
-                  required
-                  value={newUserId}
-                  onChange={(e) => setNewUserId(e.target.value)}
-                  placeholder="e.g., rev01"
-                />
-              </div>
-
-              <div className="form-field">
-                <label htmlFor="new-name">Full Name</label>
-                <input
-                  id="new-name"
-                  className="input"
-                  required
-                  value={newUserName}
-                  onChange={(e) => setNewUserName(e.target.value)}
-                  placeholder="e.g., Dr. Anita Sharma"
-                />
-              </div>
-
-              <div className="form-field">
-                <label htmlFor="new-pass">Password</label>
-                <input
-                  id="new-pass"
-                  type="password"
-                  className="input"
-                  required
-                  value={newUserPassword}
-                  onChange={(e) => setNewUserPassword(e.target.value)}
-                />
-              </div>
-
-              <div className="form-field">
-                <label htmlFor="new-role">Role</label>
-                <select
-                  id="new-role"
-                  className="select"
-                  value={newUserRole}
-                  onChange={(e) => setNewUserRole(e.target.value)}
+          <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
+            {/* Pending Access Requests Queue */}
+            <section className="panel" role="tabpanel" aria-label="Account access requests">
+              <div className="panel-header">
+                <h2>Access Requests from Visitors</h2>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={fetchAccessRequests}
                 >
-                  <option value="contributor">Contributor</option>
-                  <option value="reviewer">Reviewer</option>
-                </select>
-              </div>
-
-              <div className="form-field full">
-                <button type="submit" className="btn btn-primary">
-                  <Users size={16} /> Create Account
+                  <RefreshCw size={14} /> Refresh
                 </button>
               </div>
-            </form>
 
-            <div className="table-wrap">
-              <table className="showcase-table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>User ID</th>
-                    <th>Role</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {usersList.map((u) => (
-                    <tr key={u._id}>
-                      <td>{u.name}</td>
-                      <td>{u.userId}</td>
-                      <td>
-                        <span className="badge badge-indigo">{u.role}</span>
-                      </td>
-                      <td>
-                        {u.role !== "admin" ? (
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            onClick={() => handleDeleteUser(u._id)}
-                          >
-                            Remove
-                          </button>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
+              <div className="table-wrap">
+                <table className="showcase-table">
+                  <thead>
+                    <tr>
+                      <th>Applicant</th>
+                      <th>Role &amp; Department</th>
+                      <th>Status</th>
+                      <th>Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
+                  </thead>
+                  <tbody>
+                    {accessRequests.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} style={{ textAlign: "center", padding: "1.5rem", color: "#4B5563" }}>
+                          No account requests yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      accessRequests.map((reqItem) => (
+                        <tr key={reqItem._id}>
+                          <td>
+                            <strong>{reqItem.name}</strong>
+                            <div style={{ fontSize: "0.82rem", color: "#4B5563" }}>
+                              {reqItem.email}
+                            </div>
+                          </td>
+                          <td>
+                            <span className="badge badge-indigo">
+                              {reqItem.requestedRole}
+                            </span>
+                            {reqItem.department && (
+                              <div style={{ fontSize: "0.82rem", marginTop: "0.25rem" }}>
+                                {reqItem.department}
+                              </div>
+                            )}
+                            {reqItem.reason && (
+                              <div style={{ fontSize: "0.8rem", color: "#4B5563" }}>
+                                {reqItem.reason}
+                              </div>
+                            )}
+                          </td>
+                          <td>{renderStatusBadge(reqItem.status)}</td>
+                          <td>
+                            <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                              {reqItem.status === "Pending" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    onClick={() => handleUseRequestInForm(reqItem)}
+                                  >
+                                    Fill Form
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() =>
+                                      handleUpdateRequestStatus(reqItem._id, "Dismissed")
+                                    }
+                                  >
+                                    Dismiss
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                aria-label={`Delete request from ${reqItem.name}`}
+                                onClick={() => handleDeleteRequest(reqItem._id)}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* Create Permanent Staff Account */}
+            <section className="panel" aria-label="Create permanent staff account">
+              <div className="panel-header">
+                <h2>Create Permanent Staff Account</h2>
+                {activeRequest && (
+                  <span className="badge badge-amber">
+                    Pre-filled for {activeRequest.name} ({activeRequest.email})
+                  </span>
+                )}
+              </div>
+
+              {createdCreds && (
+                <div className="alert alert-success" role="status" style={{ flexWrap: "wrap" }}>
+                  <div>
+                    <strong>Account ready for {createdCreds.name}:</strong> User ID{" "}
+                    <code>{createdCreds.userId}</code> · Password{" "}
+                    <code>{createdCreds.password}</code>
+                  </div>
+                  {createdCreds.email && (
+                    <a
+                      className="btn btn-primary btn-sm"
+                      href={`mailto:${encodeURIComponent(
+                        createdCreds.email
+                      )}?subject=${encodeURIComponent(
+                        "Your OpenReview Staff Account Credentials"
+                      )}&body=${encodeURIComponent(
+                        `Hello ${createdCreds.name},\n\nYour OpenReview ${createdCreds.role} account is ready.\n\nWebsite: ${window.location.origin}\nUser ID: ${createdCreds.userId}\nPassword: ${createdCreds.password}\n\nClick "Staff Login" on the website to sign in.`
+                      )}`}
+                    >
+                      <Mail size={14} /> Email Credentials
+                    </a>
+                  )}
+                </div>
+              )}
+
+              <form
+                onSubmit={handleCreateUser}
+                className="form-grid"
+                style={{ marginBottom: "1.75rem" }}
+              >
+                <div className="form-field">
+                  <label htmlFor="new-uid">User ID</label>
+                  <input
+                    id="new-uid"
+                    className="input"
+                    required
+                    value={newUserId}
+                    onChange={(e) => setNewUserId(e.target.value)}
+                    placeholder="e.g., rev01"
+                  />
+                </div>
+
+                <div className="form-field">
+                  <label htmlFor="new-name">Full Name</label>
+                  <input
+                    id="new-name"
+                    className="input"
+                    required
+                    value={newUserName}
+                    onChange={(e) => setNewUserName(e.target.value)}
+                    placeholder="e.g., Dr. Anita Sharma"
+                  />
+                </div>
+
+                <div className="form-field">
+                  <label htmlFor="new-pass">Password</label>
+                  <input
+                    id="new-pass"
+                    type="password"
+                    className="input"
+                    required
+                    value={newUserPassword}
+                    onChange={(e) => setNewUserPassword(e.target.value)}
+                  />
+                </div>
+
+                <div className="form-field">
+                  <label htmlFor="new-role">Role</label>
+                  <select
+                    id="new-role"
+                    className="select"
+                    value={newUserRole}
+                    onChange={(e) => setNewUserRole(e.target.value)}
+                  >
+                    <option value="contributor">Contributor</option>
+                    <option value="reviewer">Reviewer</option>
+                  </select>
+                </div>
+
+                <div className="form-field full">
+                  <button type="submit" className="btn btn-primary">
+                    <Users size={16} /> Create Account
+                  </button>
+                </div>
+              </form>
+
+              <div className="table-wrap">
+                <table className="showcase-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>User ID</th>
+                      <th>Role</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {usersList.map((u) => (
+                      <tr key={u._id}>
+                        <td>{u.name}</td>
+                        <td>{u.userId}</td>
+                        <td>
+                          <span className="badge badge-indigo">{u.role}</span>
+                        </td>
+                        <td>
+                          {u.role !== "admin" ? (
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => handleDeleteUser(u._id)}
+                            >
+                              Remove
+                            </button>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
         )}
       </main>
 
@@ -1134,6 +1399,127 @@ export default function App() {
 
               <button type="submit" className="btn btn-primary">
                 <LogIn size={16} /> Sign In
+              </button>
+
+              <p style={{ margin: "0.25rem 0 0", fontSize: "0.85rem", color: "#4B5563", textAlign: "center" }}>
+                Need a Contributor or Reviewer ID?{" "}
+                <button
+                  type="button"
+                  style={{
+                    border: "none",
+                    background: "none",
+                    color: "#4F46E5",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    padding: 0,
+                  }}
+                  onClick={() => {
+                    setShowLoginModal(false);
+                    setShowRequestModal(true);
+                  }}
+                >
+                  Request Access
+                </button>
+              </p>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Request Access Modal (Public) */}
+      {showRequestModal && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="req-title">
+          <div className="modal-card">
+            <div className="modal-head">
+              <h3 id="req-title">Request Staff Access</h3>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close request modal"
+                onClick={() => setShowRequestModal(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {reqError && (
+              <div className="alert alert-error" role="alert">
+                {reqError}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleAccessRequestSubmit}
+              style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}
+            >
+              <div className="form-field">
+                <label htmlFor="req-name">Full Name</label>
+                <input
+                  id="req-name"
+                  className="input"
+                  required
+                  value={reqName}
+                  onChange={(e) => setReqName(e.target.value)}
+                  placeholder="e.g., Prof. Rahul Deshmukh"
+                />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="req-email">Email Address</label>
+                <input
+                  id="req-email"
+                  type="email"
+                  className="input"
+                  required
+                  value={reqEmail}
+                  onChange={(e) => setReqEmail(e.target.value)}
+                  placeholder="you@college.edu"
+                />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="req-role">Requested Role</label>
+                <select
+                  id="req-role"
+                  className="select"
+                  value={reqRole}
+                  onChange={(e) => setReqRole(e.target.value)}
+                >
+                  <option value="contributor">Contributor (Upload study materials)</option>
+                  <option value="reviewer">Reviewer (Peer-review submissions)</option>
+                </select>
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="req-dept">Department / Subject (Optional)</label>
+                <input
+                  id="req-dept"
+                  className="input"
+                  value={reqDepartment}
+                  onChange={(e) => setReqDepartment(e.target.value)}
+                  placeholder="e.g., Computer Science"
+                />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="req-reason">Short Note for Admin (Optional)</label>
+                <textarea
+                  id="req-reason"
+                  className="textarea"
+                  rows={2}
+                  value={reqReason}
+                  onChange={(e) => setReqReason(e.target.value)}
+                  placeholder="Briefly describe what you plan to contribute or review..."
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={reqSubmitting}
+              >
+                <UserPlus size={16} />
+                {reqSubmitting ? "Sending Request..." : "Submit Request to Admin"}
               </button>
             </form>
           </div>
